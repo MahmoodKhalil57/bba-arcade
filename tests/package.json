@@ -1,0 +1,15 @@
+{
+  "name": "bba-arcade-tests",
+  "private": true,
+  "description": "Browser tests for the BBA Arcade games (Playwright driving the real build in Chrome)",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs",
+    "test:gl": "node run.mjs --gl",
+    "live": "node live.mjs",
+    "brokers": "node brokers.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.49.1"
+  }
+}

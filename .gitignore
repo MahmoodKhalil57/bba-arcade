@@ -8,3 +8,5 @@ games/*/game/*_name.json
 .wrangler/
 node_modules/
 .dev.vars
+# browser test screenshots
+tests/out/

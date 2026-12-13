@@ -1,8 +1,8 @@
 {
-	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"$schema": "node_modules/wrangler/config-schema.json",
 	// The co-op handshake server for every BBA Arcade game (the games themselves are static files on GitHub Pages).
-	//   cd packages/signal-worker && npx wrangler deploy   ->  https://bba-arcade-signal.<you>.workers.dev
-	// then put that URL in arcade.json ("signal") and publish.
+	//   cd packages/signal-worker && npm install && npm run deploy   ->  https://bba-arcade-signal.<you>.workers.dev
+	// (`npm run dev` serves it locally on 127.0.0.1:8787), then put that URL in arcade.json ("signal") and publish.
 	"name": "bba-arcade-signal",
 	"main": "index.js",
 	"compatibility_date": "2026-11-01",

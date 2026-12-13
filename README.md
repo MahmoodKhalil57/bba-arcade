@@ -23,6 +23,7 @@ packages/            reusable Rust crates every game builds on (see packages/REA
   web/host.html      the one page template every game is served with
   signal-worker/     Cloudflare Worker: optional co-op signaling server (default is a public relay)
 site/                the homepage (index.html, icon.svg)
+tests/               browser tests (Playwright on the real build) and a relay broker probe
 arcade.json          arcade-wide settings: { "signal": worker URL or "" for the public relay, "relays": [...] }
 build.mjs            source -> dist/        dev.mjs: live-rebuilding dev server        publish.mjs: dist/ -> main
 ```
@@ -46,10 +47,31 @@ Every crate shares one Cargo workspace and one `target/` (one directory per rend
 
 `dist/` ships gzipped wasm (`*_bg.wasm.gz`, about 13 MB per renderer) because GitHub Pages can't set `Content-Encoding`. The host page unzips it.
 
+## Tests
+
+The tests drive the real build in Chrome (Playwright) through the page's `BBATEST` hooks. They need Google Chrome installed (or `CHROME=<path>`) and a build in `dist/`.
+
+```sh
+cd tests && npm install && cd ..
+node build.mjs dam --only webgpu
+node tests/run.mjs             # play, dam, progress, pause, coop (about 10 minutes)
+node tests/pause.mjs           # one test; --gl for WebGL2 on the CPU, --dist=<dir> for another build
+node tests/coop.mjs --signal=http://127.0.0.1:8787   # co-op through a local signal worker instead of the relay
+node tests/live.mjs            # the deployed site, after publishing
+node tests/brokers.mjs         # which public MQTT brokers work for the relay
+```
+
+Each prints PASS/FAIL lines and exits non-zero on a failure. Screenshots go to `tests/out/<test>/`. `tests/lib.mjs` has the shared harness (serving `dist/`, starting Chrome, and helpers such as `cmd`, `state`, `ui`). Some ranged-weapon checks in `progress` are flaky (a different weapon misses now and then).
+
+## Conventions
+
+- Everything a teammate needs lives in this repo: code, tests, tools and their docs.
+- When a change replaces something, remove the old version in the same change (old modes, aliases, unused fields, flags). Builds stay warning-free. Design notes (`BLUEPRINT.md`) are kept on purpose.
+
 ## Adding a game
 
 1. `games/<slug>/game.json`: `{ "title": "…", "crate": "<crate>", "renderers": ["webgpu", "webgl2"] }` (optional `bg` and `accent` colour the loader).
-2. `games/<slug>/game/`: a binary crate with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml`). Start it with `bba_app::ArcadeApp { title, clear, gravity, sounds }.build()`, then add your plugins.
+2. `games/<slug>/game/`: a binary crate with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml`). Start it with `bba_app::ArcadeApp { title, clear, gravity, sounds, controls }.build()`, then add your plugins. Read input through `bba_input::Controls`, so the pause menu can rebind it.
 3. Add a card to the `GAMES` list in `site/index.html`.
 
 ## Co-op
@@ -65,10 +87,11 @@ Co-op connects players' browsers directly over WebRTC, and gameplay traffic neve
 
 ```sh
 cd packages/signal-worker
+npm install
 npx wrangler login
-npx wrangler deploy            # -> https://bba-arcade-signal.<you>.workers.dev
+npm run deploy                 # -> https://bba-arcade-signal.<you>.workers.dev
 ```
 
-Then put that URL in `arcade.json` (`"signal"`) and publish again. A page URL can override the setting with `?signal=<url>`, or `?signal=relay` for the relay. For local tests, run `npx wrangler dev` in `packages/signal-worker` and open a game with `?signal=http://127.0.0.1:8787`.
+Then put that URL in `arcade.json` (`"signal"`) and publish again. A page URL can override the setting with `?signal=<url>`, or `?signal=relay` for the relay. For local tests, run `npm run dev` in `packages/signal-worker` and open a game with `?signal=http://127.0.0.1:8787` (or `node tests/coop.mjs --signal=http://127.0.0.1:8787`).
 
 **Optional TURN relay** (worker only). A few strict networks can't connect directly without TURN. Create a TURN key in the Cloudflare dashboard (Realtime → TURN). Then, in `packages/signal-worker`, run `npx wrangler secret put TURN_KEY_ID` and `npx wrangler secret put TURN_KEY_API_TOKEN`.

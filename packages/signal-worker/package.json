@@ -1,0 +1,12 @@
+{
+  "name": "bba-arcade-signal",
+  "private": true,
+  "description": "Optional co-op handshake server for BBA Arcade (Cloudflare Worker + Durable Objects)",
+  "scripts": {
+    "dev": "wrangler dev --ip 127.0.0.1 --port 8787",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.173.1"
+  }
+}
