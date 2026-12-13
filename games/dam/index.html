@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DAM · BBA Arcade</title>
+<link rel="icon" href="../../icon.svg" type="image/svg+xml">
+<!--
+  The arcade's host page, generated for every game by build.mjs from packages/web/host.html and the game's game.json.
+  It only loads the game: picks WebGPU or WebGL2, downloads the wasm (gzipped on static hosts) with a progress bar,
+  and hands the canvas to Bevy. Everything you see after that (menus, HUD, text, sound) is drawn by the game in Rust.
+
+  window.BBA is the little the game asks of the page (bba_web): pointer lock, the renderer's name, and a mirror of
+  its HUD state, events and camera for tests. window.BBATEST drives the game from a test:
+  BBATEST.cmd('press', 'play'), BBATEST.EV.state, BBATEST.H.coins, BBATEST.CAMV.under, BBATEST.mode.
+-->
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#0d0a07;color:#f4ead6;font:600 15px/1.4 system-ui,sans-serif}
+#bevy{position:fixed;inset:0;width:100vw;height:100vh;display:block;outline:none}
+.box{position:fixed;left:50%;transform:translateX(-50%);text-align:center;z-index:2}
+#load{bottom:22%}
+#load b{display:block;font:800 clamp(40px,9vw,88px)/1 system-ui,sans-serif;letter-spacing:.02em;color:#ffd25a;text-shadow:0 5px 0 rgba(0,0,0,.35);margin-bottom:14px}
+.bar{width:260px;height:8px;margin:0 auto 8px;background:rgba(255,255,255,.12);border-radius:6px;overflow:hidden}
+.bar i{display:block;height:100%;width:5%;background:#ffd25a;border-radius:6px;transition:width .15s}
+#msg{font-size:14px;opacity:.75}
+#prep{bottom:16%;display:flex;gap:14px;align-items:center;text-align:left;background:rgba(20,14,8,.9);border:1px solid rgba(255,220,170,.18);border-radius:14px;padding:12px 18px;max-width:440px;font-size:14px}
+#prep b{color:#ffd25a;font-size:17px}
+/* a compositor animation keeps spinning while WebGL2 blocks the page compiling shaders */
+.spin{flex:none;width:30px;height:30px;border:4px solid rgba(255,255,255,.15);border-top-color:#ffd25a;border-radius:50%;animation:spin .8s linear infinite;will-change:transform}
+@keyframes spin{to{transform:rotate(360deg)}}
+[hidden]{display:none!important}
+a{color:inherit}
+</style>
+</head>
+<body>
+<canvas id="bevy" tabindex="0"></canvas>
+<div id="load" class="box"><b>DAM</b><div class="bar"><i id="bar"></i></div><span id="msg">loading...</span></div>
+<div id="prep" class="box" hidden><div class="spin"></div><div><b>Preparing graphics...</b><br>WebGL2 builds all its shaders on the first visit. This can take up to half a minute and the page may look stuck. Next time it starts in seconds.</div></div>
+<script src="../../lib/bba/signal.js"></script>
+<script type="module">
+const GAME = {"title":"DAM","crate":"dam","renderers":["webgpu","webgl2"]};
+const QS = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const canvas = $('bevy');
+const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+const WARM = `bba_${GAME.crate}_gl_warm`;
+let wasm = null, backend = 'webgl2', want = false, hud = '{}';
+const EV = {}, CAMV = { p: [0, 0, 0], yaw: 0, pitch: 0, fov: 65, under: 0 };
+
+const cmd = (c, a = '') => { try { wasm && wasm.ui_command(c, String(a)); } catch (e) { console.warn('cmd', c, e); } };
+const lock = () => { if (document.pointerLockElement === canvas) return; try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} };
+
+// what the game calls (bba_web)
+window.BBA = {
+  backend: () => backend,
+  capture: on => { want = on; if (on) lock(); else if (document.pointerLockElement) document.exitPointerLock(); },
+  hud: j => { hud = j; },
+  event: (n, j) => {
+    try { EV[n] = JSON.parse(j); } catch (e) { EV[n] = j; }
+    if (n === 'ready') { $('prep').hidden = true; store.set(WARM, '1'); }
+  },
+  view: (px, py, pz, yaw, pitch, fov, under) => { CAMV.p = [px, py, pz]; CAMV.yaw = yaw; CAMV.pitch = pitch; CAMV.fov = fov; CAMV.under = under; },
+};
+// tests drive the game through this (no pointer lock needed)
+window.BBATEST = { cmd, EV, CAMV, get H() { return JSON.parse(hud); }, get mode() { return EV.mode || 'title'; }, get backend() { return backend; } };
+
+document.addEventListener('pointerlockchange', () => cmd('lock', document.pointerLockElement === canvas ? 1 : 0));
+canvas.addEventListener('mousedown', () => { canvas.focus(); if (want) lock(); });
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+async function pickBackend() {
+  const rs = GAME.renderers || ['webgpu', 'webgl2'];
+  if (QS.get('gl') === '1' && rs.includes('webgl2')) return 'webgl2';
+  if (QS.get('gpu') === '1' && rs.includes('webgpu')) return 'webgpu';
+  if (rs.includes('webgpu')) { try { if (navigator.gpu && await navigator.gpu.requestAdapter()) return 'webgpu'; } catch (e) {} }
+  return rs.includes('webgl2') ? 'webgl2' : rs[0];
+}
+async function fetchProgress(url, onProgress) {
+  const res = await fetch(url);
+  if (!res.ok) return null;
+  // a server-side gzipped response reports its compressed length; unzipped it's roughly 3.4x that
+  const total = (+res.headers.get('content-length') || 0) * (/gzip|br/.test(res.headers.get('content-encoding') || '') ? 3.4 : 1);
+  let got = 0; const reader = res.body.getReader(), chunks = [];
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; if (total) onProgress(Math.min(1, got / total)); }
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; }
+  return out;
+}
+const gunzip = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+
+try {
+  backend = await pickBackend();
+  const dir = `./${backend}`, name = GAME.crate, bar = f => $('bar').style.width = (5 + 90 * f) + '%';
+  // static hosts (GitHub Pages) get the .gz and unzip it here; dev servers serve the plain .wasm
+  let bytes = await fetchProgress(`${dir}/${name}_bg.wasm.gz`, bar);
+  if (bytes && bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await gunzip(bytes);
+  if (!bytes) bytes = await fetchProgress(`${dir}/${name}_bg.wasm`, bar);
+  if (!bytes) throw new Error(`no ${backend} build in ${dir}`);
+  const mod = await import(`${dir}/${name}.js`);
+  bar(1); $('msg').textContent = 'starting...';
+  if (backend === 'webgl2' && !store.get(WARM)) $('prep').hidden = false;
+  wasm = mod;
+  setTimeout(() => { $('load').hidden = true; canvas.focus(); }, 0);
+  try { await mod.default({ module_or_path: bytes }); } catch (e) {
+    // Bevy hands its loop to the browser by throwing a control-flow exception: that one is expected
+    if (!String(e && e.message || e).includes('Using exceptions for control flow')) throw e;
+  }
+} catch (e) {
+  console.error(e);
+  $('load').hidden = false; $('prep').hidden = true;
+  $('msg').innerHTML = `the game failed to start: ${String(e && e.message || e).replace(/</g, '&lt;')}<br><a href="../../">back to the arcade</a>`;
+}
+</script>
+</body>
+</html>
