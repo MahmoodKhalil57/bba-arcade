@@ -1,0 +1,16 @@
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	// The co-op handshake server for every BBA Arcade game (the games themselves are static files on GitHub Pages).
+	//   cd packages/signal-worker && npx wrangler deploy   ->  https://bba-arcade-signal.<you>.workers.dev
+	// then put that URL in arcade.json ("signal") and publish.
+	"name": "bba-arcade-signal",
+	"main": "index.js",
+	"compatibility_date": "2026-11-01",
+	"durable_objects": {
+		"bindings": [{ "name": "ROOMS", "class_name": "Room" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+	// Optional relay for strict networks (Cloudflare TURN). Set with:
+	//   npx wrangler secret put TURN_KEY_ID
+	//   npx wrangler secret put TURN_KEY_API_TOKEN
+}

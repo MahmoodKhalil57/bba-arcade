@@ -1,0 +1,13 @@
+[package]
+name = "bba-ui"
+description = "Game UI for Bevy without HTML: themed fonts, rich-text markup, panels, bars, buttons, text fields, progress arcs, toasts, floating numbers, world-space labels, speech bubbles and screen effects"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_ui", "bevy_ui_render", "bevy_text", "bevy_window", "bevy_render", "bevy_asset", "bevy_camera", "bevy_shader"] }
+serde_json.workspace = true
+bba-core.workspace = true
+bba-web.workspace = true

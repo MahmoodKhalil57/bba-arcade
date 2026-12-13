@@ -1,0 +1,92 @@
+# BBA Arcade: one Cargo workspace, so every game shares the compiled engine (Bevy, Rapier) and the arcade packages.
+# Build everything with `node build.mjs` (see README.md).
+[workspace]
+resolver = "3"
+members = ["packages/*", "games/*/game"]
+exclude = ["packages/web", "packages/signal-worker"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+license = "MIT"
+
+[workspace.dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["std"] }
+bevy_rapier3d = { version = "0.37.0", default-features = false, features = ["dim3", "to-bevy-mesh"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+matchbox_socket = "0.15.0"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Window", "Document", "Navigator", "Location"] }
+js-sys = "0.3"
+bba-core = { path = "packages/core" }
+bba-lowpoly = { path = "packages/lowpoly" }
+bba-juice = { path = "packages/juice" }
+bba-web = { path = "packages/web-bridge" }
+bba-net = { path = "packages/net" }
+bba-nature = { path = "packages/nature" }
+bba-app = { path = "packages/app" }
+bba-ui = { path = "packages/ui" }
+bba-synth = { path = "packages/synth" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# the publish/dev profile: engine dependencies fully optimized once, our own crates (games + packages) compiled
+# lightly and incrementally so an edit rebuilds in seconds
+[profile.fast]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+# no symbol names in the wasm: half the bytes for wasm-bindgen to chew through (panics still say file:line)
+strip = "symbols"
+
+[profile.fast.package.dam]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-core]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-lowpoly]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-juice]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-web]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-net]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-nature]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-app]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-ui]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-synth]
+opt-level = 1
+codegen-units = 256
+incremental = true

@@ -1,0 +1,13 @@
+[package]
+name = "bba-juice"
+description = "Game feel for Bevy: pop-in, squash-and-stretch springs, particle bursts, explosions, camera shake and first-person head bob/landing/lean (co-op aware)"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_pbr", "bevy_render", "bevy_light"] }
+bba-core.workspace = true
+bba-lowpoly = { workspace = true, default-features = false }
+bba-web.workspace = true

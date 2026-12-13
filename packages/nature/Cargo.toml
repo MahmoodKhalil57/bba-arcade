@@ -1,0 +1,11 @@
+[package]
+name = "bba-nature"
+description = "Stylized outdoor look for Bevy: pixel-crunchy water with depth tint and shore foam, a gradient sky with pixel sun/clouds/stars, wind-swept grass that bends around players, and a hover outline"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_pbr", "bevy_render", "bevy_mesh", "bevy_light", "bevy_shader"] }
+bba-core.workspace = true

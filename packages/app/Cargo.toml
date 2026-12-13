@@ -1,0 +1,16 @@
+[package]
+name = "bba-app"
+description = "One-call setup for a BBA Arcade game: window bound to the page's canvas, Rapier at a fixed 60 Hz, the platform bus, UI, synth and juice"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit"] }
+bevy_rapier3d.workspace = true
+bba-core.workspace = true
+bba-web.workspace = true
+bba-juice.workspace = true
+bba-ui.workspace = true
+bba-synth.workspace = true

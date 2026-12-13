@@ -1,0 +1,16 @@
+[package]
+name = "bba-lowpoly"
+description = "Flat-shaded low-poly models as data (node trees with tags), cached meshes/materials, heightfield terrain"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+default = ["rapier"]
+rapier = ["dep:bevy_rapier3d"]
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_asset", "bevy_pbr", "bevy_render", "bevy_mesh"] }
+bevy_rapier3d = { workspace = true, optional = true }
+bba-core.workspace = true
