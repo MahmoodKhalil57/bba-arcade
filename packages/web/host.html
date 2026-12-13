@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{TITLE}} · BBA Arcade</title>
-<link rel="icon" href="../../icon.svg" type="image/svg+xml">
+<link rel="icon" href="{{UP}}icon.svg" type="image/svg+xml">
 <!--
-  The arcade's host page, generated for every game by build.mjs from packages/web/host.html and the game's game.json.
+  The arcade's host page, generated for every game by build.mjs from packages/web/host.html and the game's game.json
+  (in the arcade at games/<g>/, or at the root of a game's own site; BBA_HOME is the way back to the arcade).
   It only loads the game: picks WebGPU or WebGL2, downloads the wasm (gzipped on static hosts) with a progress bar,
   and hands the canvas to Bevy. Everything you see after that (menus, HUD, text, sound) is drawn by the game in Rust.
 
@@ -36,7 +37,8 @@ a{color:inherit}
 <canvas id="bevy" tabindex="0"></canvas>
 <div id="load" class="box"><b>{{TITLE}}</b><div class="bar"><i id="bar"></i></div><span id="msg">loading...</span></div>
 <div id="prep" class="box" hidden><div class="spin"></div><div><b>Preparing graphics...</b><br>WebGL2 builds all its shaders on the first visit. This can take up to half a minute and the page may look stuck. Next time it starts in seconds.</div></div>
-<script src="../../lib/bba/signal.js"></script>
+<script>window.BBA_HOME = "{{HOME}}";</script>
+<script src="{{UP}}lib/bba/signal.js"></script>
 <script type="module">
 const GAME = {{GAME_JSON}};
 const QS = new URLSearchParams(location.search);
@@ -107,7 +109,7 @@ try {
 } catch (e) {
   console.error(e);
   $('load').hidden = false; $('prep').hidden = true;
-  $('msg').innerHTML = `the game failed to start: ${String(e && e.message || e).replace(/</g, '&lt;')}<br><a href="../../">back to the arcade</a>`;
+  $('msg').innerHTML = `the game failed to start: ${String(e && e.message || e).replace(/</g, '&lt;')}<br><a href="${window.BBA_HOME}">back to the arcade</a>`;
 }
 </script>
 </body>

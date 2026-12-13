@@ -2,7 +2,8 @@
 # Build everything with `node build.mjs` (see README.md).
 [workspace]
 resolver = "3"
-members = ["packages/*", "games/*/game"]
+# each game is a crate at games/<slug>/ (a git submodule: its own repository, buildable on its own)
+members = ["packages/*", "games/*"]
 exclude = ["packages/web", "packages/signal-worker"]
 
 [workspace.package]
@@ -25,9 +26,6 @@ bba-core = { path = "packages/core" }
 bba-lowpoly = { path = "packages/lowpoly" }
 bba-juice = { path = "packages/juice" }
 bba-web = { path = "packages/web-bridge" }
-bba-net = { path = "packages/net" }
-bba-nature = { path = "packages/nature" }
-bba-app = { path = "packages/app" }
 bba-ui = { path = "packages/ui" }
 bba-synth = { path = "packages/synth" }
 bba-input = { path = "packages/input" }
@@ -53,6 +51,19 @@ needless_pass_by_ref_mut = "warn"
 match_same_arms = "warn"
 cast_possible_wrap = "warn"
 manual_let_else = "warn"
+
+# Games in their own repositories depend on these packages through git; here they use the local copies.
+[patch."https://github.com/MahmoodKhalil57/bba-arcade"]
+bba-core = { path = "packages/core" }
+bba-lowpoly = { path = "packages/lowpoly" }
+bba-juice = { path = "packages/juice" }
+bba-web = { path = "packages/web-bridge" }
+bba-net = { path = "packages/net" }
+bba-nature = { path = "packages/nature" }
+bba-app = { path = "packages/app" }
+bba-ui = { path = "packages/ui" }
+bba-synth = { path = "packages/synth" }
+bba-input = { path = "packages/input" }
 
 [profile.release]
 opt-level = "s"

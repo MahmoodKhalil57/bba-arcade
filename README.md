@@ -43,7 +43,7 @@ node build.mjs                 # every game, both renderers -> dist/
 node build.mjs dam --only webgpu
 node build.mjs --release       # smaller LTO build (minutes; for a final release)
 node dev.mjs dam               # http://localhost:8080/games/dam/?gpu=1, rebuilds + reloads on save
-bash games/dam/game/play.sh    # native desktop window (fastest loop)
+bash games/dam/play.sh    # native desktop window (fastest loop)
 node publish.mjs [--push]      # build, then commit dist/ (main's checkout) to the main branch
 ```
 
@@ -59,7 +59,7 @@ node check.mjs --quick      # lints + tests only
 node check.mjs --browser    # ...then the browser tests too
 ```
 
-**Headless game tests** (`games/<slug>/game/tests/`) run the real game with no window or GPU, 60 frames a second as
+**Headless game tests** (`games/<slug>/tests/`) run the real game with no window or GPU, 60 frames a second as
 fast as the CPU goes: DAM's walk, dam, weapon, pause and replay tests play about a minute of game in 6 seconds, the
 same way every time. They drive the game like a player (`bba_app::sim::Sim`: keys, mouse, page commands) and read
 its state directly. This is where gameplay tests go.
@@ -95,14 +95,14 @@ terminal (`node tools/brp.mjs`). See [tools/README.md](tools/README.md).
   - names are constants or enums, not strings: controls (`keys::GRAB`), commands (`GameCmd`), settings (`Switch`, `Level`), widget ids;
   - modes are a state machine (`bba_web::Screen`: Title / Play / Paused), not a set of flags;
   - text from outside (page commands, saves) is parsed into a type once, at the edge, and a bad value is reported there.
-- What must always hold is a `debug_assert!` or an invariant system (`games/dam/game/src/invariants.rs`): checked in local builds and tests, gone from the published game.
+- What must always hold is a `debug_assert!` or an invariant system (`games/dam/src/invariants.rs`): checked in local builds and tests, gone from the published game.
 - Comments say why, not what; a doc comment on everything a package exports.
 - Gameplay tests are headless (`tests/` in the game crate); browser tests only for what needs a browser.
 
 ## Adding a game
 
 1. `games/<slug>/game.json`: `{ "title": "…", "crate": "<crate>", "renderers": ["webgpu", "webgl2"] }` (optional `bg` and `accent` colour the loader).
-2. `games/<slug>/game/`: a binary crate with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml`). Its `main` is `ArcadeApp { title, clear, gravity, sounds, controls }.run(add_your_plugins)` (see DAM's `lib.rs` / `main.rs`: the game is a library, so its headless tests can build it too). Read input through `bba_input::Controls`, so the pause menu can rebind it.
+2. `games/<slug>/`: the game's crate next to game.json, with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml` and `.cargo/config.toml`), ideally in its own repository added as a git submodule (see **Games as submodules**). Its `main` is `ArcadeApp { title, clear, gravity, sounds, controls }.run(add_your_plugins)` (see DAM's `lib.rs` / `main.rs`: the game is a library, so its headless tests can build it too). Read input through `bba_input::Controls`, so the pause menu can rebind it.
 3. Add a card to the `GAMES` list in `site/index.html`.
 
 ## Co-op

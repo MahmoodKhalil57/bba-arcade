@@ -10,7 +10,7 @@
 //! - In: [`ui_command`] (exported to JS, and callable from Rust) becomes a [`UiCmd`] message. The page's pointer
 //!   lock (`lock 1/0`) is kept in the [`Shell`] resource; `setting <name> <value>` edits the [`Settings`].
 //! - [`Screen`]: where the player is (title, playing, paused), a Bevy state every package and game follows.
-//! - The page: [`capture`] the mouse, [`fullscreen`], [`backend`] name, [`open_url`], URL switches with [`url_flag`].
+//! - The page: [`capture`] the mouse, [`fullscreen`], [`backend`] name, [`open_url`] / [`home_url`], URL switches with [`url_flag`].
 //! - [`settings`]: the player's settings (volume, sensitivity, field of view, shadows...), kept between visits.
 //! - [`echo`]: while hosting a co-op game, every sound, toast and effect is also queued for the guests.
 //! - [`persist`]: key-value saves (browser localStorage, desktop JSON files).
@@ -221,6 +221,12 @@ pub fn open_url(url: &str) {
     { if let Some(w) = web_sys::window() { let _ = w.location().assign(url); } }
     #[cfg(not(target_arch = "wasm32"))]
     { let _ = url; std::process::exit(0); }
+}
+/// the arcade's homepage: relative inside the arcade, its full address on a game's own site (the host page sets it)
+pub fn home_url() -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(w) = web_sys::window() && let Ok(v) = js_sys::Reflect::get(&w, &"BBA_HOME".into()) && let Some(s) = v.as_string() { return s; }
+    "../../".into()
 }
 /// reload the page (desktop: quit)
 pub fn reload() {

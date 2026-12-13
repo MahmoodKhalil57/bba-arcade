@@ -29,7 +29,7 @@ The whole game, including its title screen, co-op menu, HUD and sounds, is writt
 
 | Loop | Command (from the repo root) | Edit to playing |
 | --- | --- | --- |
-| Desktop window (fastest) | `bash games/dam/game/play.sh` (`--play` skips the title) | a few seconds |
+| Desktop window (fastest) | `bash games/dam/play.sh` (`--play` skips the title) | a few seconds |
 | Browser, auto rebuild + reload | `node dev.mjs dam` then open `http://localhost:8080/games/dam/?gpu=1` | ~20 s |
 | Build into `dist/` | `node build.mjs dam` (`--only webgpu` for one renderer) | ~20–30 s |
 | Release build | `node build.mjs dam --release` | several minutes |

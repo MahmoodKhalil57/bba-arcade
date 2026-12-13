@@ -4,7 +4,7 @@
 //   node check.mjs --browser    then also build webgpu and run the browser tests (tests/run.mjs, about 10 minutes)
 //   node check.mjs --quick      only lints and the headless tests (under a minute once built)
 //
-// The headless tests (games/*/game/tests) play the real game without a window in seconds; the browser tests check
+// The headless tests (games/*/tests) play the real game without a window in seconds; the browser tests check
 // what only a browser shows (WebGPU rendering, pointer lock, WebRTC co-op).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

@@ -156,7 +156,7 @@ fn buttons(mut clicked: MessageReader<Clicked>, mut submitted: MessageReader<Sub
     for id in ids {
         if *screen.get() != Screen::Title && id != BACK { continue; }
         match id.as_str() {
-            BACK => bba_web::open_url("../../"),
+            BACK => bba_web::open_url(&bba_web::home_url()),
             PLAY if st.ready => start(&mut next, &st, false, &mut out),
             CONTINUE if st.ready => start(&mut next, &st, true, &mut out),
             HOST if st.ready && st.pending.is_none() => {

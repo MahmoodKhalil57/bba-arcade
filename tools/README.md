@@ -5,14 +5,14 @@ Three ways in, from cheapest to deepest. All of them work from a terminal, so a 
 ## 1. Fail fast: invariants and debug assertions
 
 Local builds, `cargo test` and the browser tests keep our crates' debug assertions on: `debug_assert!`, and each
-game's invariant checks (DAM: `games/dam/game/src/invariants.rs`: held things, NaN positions, broken dam columns...).
+game's invariant checks (DAM: `games/dam/src/invariants.rs`: held things, NaN positions, broken dam columns...).
 A broken rule panics on the frame it broke, naming the entity. `node publish.mjs` builds without them.
 
 ## 2. Record, replay, time travel
 
 A **tape** is a session's random seed, its saved data and, for every frame, its length and inputs (keys, mouse,
 page commands, UI clicks). The game is deterministic on one thread, so replaying a tape lands on the same state frame
-for frame (`games/dam/game/tests/sim.rs` checks that).
+for frame (`games/dam/tests/sim.rs` checks that).
 
 ```sh
 cargo run -p dam --features dyn --profile fast -- --record bug.tape.json     # play; the tape is written as you go
@@ -38,7 +38,7 @@ node tools/brp.mjs stop
 `node tools/brp.mjs start` does the same with a live (unrecorded) headless game; `--window` shows it.
 `node tools/brp.mjs` alone lists every verb. The game must be a desktop dev build (`--features dyn`, which includes
 the protocol) started with `--remote`; the tool starts it for you. Only types registered for reflection are visible
-(DAM registers its main ones in `games/dam/game/src/lib.rs`; add `#[derive(Reflect)]` and `register_type` for more).
+(DAM registers its main ones in `games/dam/src/lib.rs`; add `#[derive(Reflect)]` and `register_type` for more).
 
 ## 3. A native debugger
 

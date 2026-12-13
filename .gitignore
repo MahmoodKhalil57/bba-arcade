@@ -2,8 +2,8 @@
 target/
 dist/
 # desktop saves written next to a game when you run it natively
-games/*/game/*_save.json
-games/*/game/*_name.json
+games/*/*_save.json
+games/*/*_name.json
 .wrangler/
 node_modules/
 .dev.vars
