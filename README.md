@@ -13,6 +13,8 @@ A small arcade of browser games written in Rust (Bevy), compiled to WebAssembly,
 - **`source`**: everything needed to build the arcade (this README, the games, the packages, the build scripts). Work here.
 - **`main`**: only the built site, ready for GitHub Pages (Settings → Pages → deploy from branch `main`, folder `/`). It is generated: `node publish.mjs` builds `dist/` and commits it to `main`, naming the source commit it came from. Never edit `main` by hand.
 
+Both are checked out at once: the repo folder is `source`, and `dist/` (ignored by `source`) is a git worktree of `main`, made by the first build. A build writes straight into `main`'s files; `cd dist && git status` shows what a publish would change.
+
 ## Layout
 
 ```
@@ -24,6 +26,8 @@ packages/            reusable Rust crates every game builds on (see packages/REA
   signal-worker/     Cloudflare Worker: optional co-op signaling server (default is a public relay)
 site/                the homepage (index.html, icon.svg)
 tests/               browser tests (Playwright on the real build) and a relay broker probe
+tools/               brp.mjs: inspect a running game, replay and time-travel through recordings (tools/README.md)
+check.mjs            every check before a change goes in
 arcade.json          arcade-wide settings: { "signal": worker URL or "" for the public relay, "relays": [...] }
 build.mjs            source -> dist/        dev.mjs: live-rebuilding dev server        publish.mjs: dist/ -> main
 ```
@@ -40,16 +44,33 @@ node build.mjs dam --only webgpu
 node build.mjs --release       # smaller LTO build (minutes; for a final release)
 node dev.mjs dam               # http://localhost:8080/games/dam/?gpu=1, rebuilds + reloads on save
 bash games/dam/game/play.sh    # native desktop window (fastest loop)
-node publish.mjs [--push]      # build, then commit dist/ to the main branch
+node publish.mjs [--push]      # build, then commit dist/ (main's checkout) to the main branch
 ```
 
 Every crate shares one Cargo workspace and one `target/` (one directory per renderer), so the engine compiles once for all games. The first build takes about 5 minutes per renderer. After that, changing a game or a package rebuilds in about 20–30 s (cargo about 11 s, wasm-bindgen about 11 s per renderer; both renderers build in parallel). If a game's Rust didn't change, its wasm-bindgen output is reused from `target/<renderer>/bba-out/`.
 
 `dist/` ships gzipped wasm (`*_bg.wasm.gz`, about 13 MB per renderer) because GitHub Pages can't set `Content-Encoding`. The host page unzips it.
 
-## Tests
+## Checks and tests
 
-The tests drive the real build in Chrome (Playwright) through the page's `BBATEST` hooks. They need Google Chrome installed (or `CHROME=<path>`) and a build in `dist/`.
+```sh
+node check.mjs              # lints (desktop + wasm, warnings fail), dependency audit, JS types, unit + headless game tests
+node check.mjs --quick      # lints + tests only
+node check.mjs --browser    # ...then the browser tests too
+```
+
+**Headless game tests** (`games/<slug>/game/tests/`) run the real game with no window or GPU, 60 frames a second as
+fast as the CPU goes: DAM's walk, dam, weapon, pause and replay tests play about a minute of game in 6 seconds, the
+same way every time. They drive the game like a player (`bba_app::sim::Sim`: keys, mouse, page commands) and read
+its state directly. This is where gameplay tests go.
+
+```sh
+cargo test -p dam --features dyn --profile fast --test sim
+```
+
+**Browser tests** (`tests/`) check what only a browser shows: WebGPU rendering, pointer lock, the HUD, WebRTC co-op.
+They drive the real build in Chrome (Playwright) through the page's `BBATEST` hooks (typed in `tests/bbatest.d.ts`).
+They need Google Chrome (or `CHROME=<path>`) and a build in `dist/`.
 
 ```sh
 cd tests && npm install && cd ..
@@ -61,17 +82,27 @@ node tests/live.mjs            # the deployed site, after publishing
 node tests/brokers.mjs         # which public MQTT brokers work for the relay
 ```
 
-Each prints PASS/FAIL lines and exits non-zero on a failure. Screenshots go to `tests/out/<test>/`. `tests/lib.mjs` has the shared harness (serving `dist/`, starting Chrome, and helpers such as `cmd`, `state`, `ui`). Some ranged-weapon checks in `progress` are flaky (a different weapon misses now and then).
+Each prints PASS/FAIL lines and exits non-zero on a failure. Screenshots go to `tests/out/<test>/`.
+
+**Debugging**: record a session and replay it exactly, stop at any frame, and inspect or change the world from the
+terminal (`node tools/brp.mjs`). See [tools/README.md](tools/README.md).
 
 ## Conventions
 
 - Everything a teammate needs lives in this repo: code, tests, tools and their docs.
 - When a change replaces something, remove the old version in the same change (old modes, aliases, unused fields, flags). Builds stay warning-free. Design notes (`BLUEPRINT.md`) are kept on purpose.
+- Let the compiler check it instead of a comment or a test:
+  - names are constants or enums, not strings: controls (`keys::GRAB`), commands (`GameCmd`), settings (`Switch`, `Level`), widget ids;
+  - modes are a state machine (`bba_web::Screen`: Title / Play / Paused), not a set of flags;
+  - text from outside (page commands, saves) is parsed into a type once, at the edge, and a bad value is reported there.
+- What must always hold is a `debug_assert!` or an invariant system (`games/dam/game/src/invariants.rs`): checked in local builds and tests, gone from the published game.
+- Comments say why, not what; a doc comment on everything a package exports.
+- Gameplay tests are headless (`tests/` in the game crate); browser tests only for what needs a browser.
 
 ## Adding a game
 
 1. `games/<slug>/game.json`: `{ "title": "…", "crate": "<crate>", "renderers": ["webgpu", "webgl2"] }` (optional `bg` and `accent` colour the loader).
-2. `games/<slug>/game/`: a binary crate with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml`). Start it with `bba_app::ArcadeApp { title, clear, gravity, sounds, controls }.build()`, then add your plugins. Read input through `bba_input::Controls`, so the pause menu can rebind it.
+2. `games/<slug>/game/`: a binary crate with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml`). Its `main` is `ArcadeApp { title, clear, gravity, sounds, controls }.run(add_your_plugins)` (see DAM's `lib.rs` / `main.rs`: the game is a library, so its headless tests can build it too). Read input through `bba_input::Controls`, so the pause menu can rebind it.
 3. Add a card to the `GAMES` list in `site/index.html`.
 
 ## Co-op

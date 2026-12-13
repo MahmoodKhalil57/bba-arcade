@@ -29,7 +29,8 @@ pub fn in_river(x: f32, z: f32) -> bool { (x - river_x(z)).abs() < 10.0 }
 pub fn wave_at(t: f32, x: f32, z: f32) -> f32 { (x * 0.88 + t).sin() * 0.03 + (z * 0.5 - t * 1.9).sin() * 0.05 }
 
 /// what the dam and water look like right now: everything that asks "how high is the ground / water here" reads this
-#[derive(Resource)]
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
 pub struct Geo { pub time: f32, pub water_up: f32, pub water_up_target: f32, pub dam_n: usize, pub dam_top: f32, pub dam_back_z: f32,
     /// top of each dam column (y)
     pub cols: [f32; crate::dam::NCOL] }
@@ -124,9 +125,8 @@ pub fn valid_tree_spot(x: f32, z: f32, trees: &[(Vec3, f32)]) -> bool {
     !trees.iter().any(|(p, _)| (x - p.x).hypot(z - p.z) < 3.0)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn place_tree(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, id: u32, sp: &'static str, x: f32, z: f32, sc: f32, rot: f32, prog: f32, pop: bool) -> Entity {
-    let (model, h, r) = tree(sp, id % 2 == 0);
+    let (model, h, r) = tree(sp, id.is_multiple_of(2));
     let y = terrain_h(x, z) - 0.1;
     let root = cmd.spawn((Transform::from_xyz(x, y, z).with_scale(Vec3::splat(if pop { 0.01 } else { sc })), Visibility::default(), LevelEnt,
         RigidBody::Fixed, CollisionGroups::new(G_GROUND, G_THING | G_HELD))).id();
@@ -140,7 +140,6 @@ pub fn place_tree(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>, 
     root
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_tree(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, trees: &mut Trees, existing: &[(Vec3, f32)], avoid: &[Vec3], pop: bool) -> Option<(Vec3, f32)> {
     for _ in 0..40 {
         let x = rand(-80.0, 80.0) * if rnd() < 0.6 { 0.5 } else { 1.0 };
@@ -155,7 +154,6 @@ pub fn spawn_tree(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>, 
     None
 }
 
-#[allow(clippy::too_many_arguments)]
 fn load_level(
     mut ev: MessageReader<LoadLevel>, mut cmd: Commands, old: Query<Entity, With<LevelEnt>>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>, mut trees: ResMut<Trees>, mut clear: ResMut<ClearColor>, mut amb: ResMut<GlobalAmbientLight>,
@@ -171,17 +169,14 @@ fn load_level(
     for mut f in &mut fog { f.color = hex(l.fog); f.directional_light_color = hex(l.sun).with_alpha(0.5); }
     geo.water_up = BASE_WATER; geo.water_up_target = BASE_WATER;
     // the sky dome, water and grass are built by gfx.rs (shaders)
-    // terrain
     let tm = mats.add(StandardMaterial { base_color: Color::WHITE, perceptual_roughness: 1.0, reflectance: 0.15, ..default() });
     cmd.spawn((Mesh3d(meshes.add(terrain_mesh())), MeshMaterial3d(tm), Transform::default(), LevelEnt));
     cmd.spawn((terrain_collider(), RigidBody::Fixed, Transform::default(), CollisionGroups::new(G_GROUND, G_THING | G_HELD), Friction::coefficient(0.5), Restitution::coefficient(0.15), LevelEnt, crate::things::Ground));
-    // trees
     let mut placed: Vec<(Vec3, f32)> = vec![];
     for _ in 0..if crate::net::is_guest(&net) { 0 } else { 70 } {
         // spawn_tree can't see the not-yet-applied Tree components, so track positions here
         if let Some(p) = spawn_tree(&mut cmd, &mut kit, &mut meshes, &mut mats, &mut trees, &placed, &[], false) { placed.push(p); }
     }
-    // rocks
     let mut r = Rng((l.seed * 1000.0) as u32 + 7);
     for _ in 0..38 {
         let x = r.range(-90.0, 90.0); let z = r.range(-90.0, 90.0);
@@ -208,7 +203,6 @@ fn water_update(time: Res<Time>, mut geo: ResMut<Geo>, mut q: Query<(&WaterPlane
 #[derive(Message)]
 pub struct TreeFell { pub sp: &'static str, pub pos: Vec3, pub dir: f32, pub h: f32 }
 
-#[allow(clippy::type_complexity)]
 fn tree_update(
     time: Res<Time>, geo: Res<Geo>, mut cmd: Commands, mut q: Query<(Entity, &mut Tree, &mut Transform)>, mut tf: Query<&mut Transform, Without<Tree>>,
     mut fell: MessageWriter<TreeFell>, mut trees: ResMut<Trees>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,

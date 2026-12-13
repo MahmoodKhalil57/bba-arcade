@@ -8,7 +8,10 @@ The whole game, including its title screen, co-op menu, HUD and sounds, is writt
 
 | File | What |
 | --- | --- |
-| `main.rs` | starts the app (`bba_app::ArcadeApp`) with DAM's plugins |
+| `lib.rs`, `main.rs` | the game as a library (its plugins, `arcade()`), and the program that runs it (`bba_app::ArcadeApp::run`) |
+| `cmd.rs` | every command DAM understands (`GameCmd`), and the parser for the page's text commands |
+| `invariants.rs` | what must always hold, checked every frame in debug builds |
+| `tests/sim.rs` | headless gameplay tests (walk, dam, weapons, pause, exact replay) |
 | `title.rs`, `hud.rs`, `sounds.rs` | title + co-op menu, the HUD (from the HUD state `player.rs` publishes), the sound recipes |
 | `world.rs`, `dam.rs`, `things.rs`, `player.rs`, `ai.rs`, `combat.rs`, `econ.rs`, `data.rs` | the game |
 | `gfx.rs`, `models.rs` | DAM's look on top of bba-nature and bba-lowpoly |
@@ -33,5 +36,5 @@ The whole game, including its title screen, co-op menu, HUD and sounds, is writt
 
 The first build of each renderer compiles Bevy once (about 5 minutes); after that only the changed crates rebuild. URL switches: `?play=1` skips the title screen (continuing a save if there is one), `?room=CODE` fills in the join code.
 
-**Tests.** The page exposes `BBATEST`: `cmd(name, arg)` runs a debug command (`state`, `tp`, `aim`, `spawn`, `press <button>`, `slide <slider> <value>`, `type <field> <text>`, `pause 1|0`, `setting <name> <value>`, `lock 1|0`, `ui`...); `EV` holds the last payload of every event, `H` the HUD state, `CAMV` the camera, `mode` title or play. The browser tests in `/tests` use these (see the root README).
+**Tests.** The page exposes `BBATEST`: `cmd(name, arg)` runs a debug command (`state`, `tp`, `aim`, `spawn`, `press <button>`, `slide <slider> <value>`, `type <field> <text>`, `pause 1|0`, `setting <name> <value>`, `lock 1|0`, `ui`...); `EV` holds the last payload of every event, `H` the HUD state, `CAMV` the camera, `mode` title or play. The browser tests in `/tests` use these, and the headless tests and `tools/brp.mjs` send the same commands (see the root README).
 

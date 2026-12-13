@@ -28,7 +28,7 @@ async function done() {
   await browser.close(); srv.close(); process.exit(chk.fails ? 1 : 0);
 }
 const A = await mk('host'), B = await mk('guest');
-for (const [n, X] of [['host', A], ['guest', B]]) {
+for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest', B]])) {
   ok(await X.until(() => window.BBATEST && BBATEST.EV.ready, 120000), `${n}: wasm loaded, co-op buttons ready`);
   await X.until(() => BBATEST.H && BBATEST.H.locName, 90000);
 }
@@ -98,7 +98,7 @@ if (boot) {
   ok(dropped && !sa.things.some(t => t.key === 'boot' && t.held), 'guest drops it again');
 }
 // ---------------- 6. twigs sync
-await A.cmd('twigs', '321'); await W(800);
+await A.cmd('coins', '321'); await W(800);
 ok((await B.H()).coins === 321, 'coins set on the host show on the guest HUD', String((await B.H()).coins));
 // ---------------- 6b. dam columns sync (and the guest's pond follows)
 await A.cmd('damall', '4 4'); await A.cmd('damcol', '3 2 1'); await W(1200);

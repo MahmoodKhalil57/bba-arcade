@@ -117,7 +117,7 @@ pub fn parse(src: &str) -> Vec<Span> {
                 _ => {}
             }
             if let Some(cls) = attr(tag, "class") {
-                for c in cls.split_whitespace() { match c { "drip" => st.drip = true, "sub" => st.sub = true, "no" => st.sub = true, _ => {} } }
+                for c in cls.split_whitespace() { match c { "drip" => st.drip = true, "sub" | "no" => st.sub = true, _ => {} } }
             }
             if let Some(css) = attr(tag, "style") {
                 for decl in css.split(';') {

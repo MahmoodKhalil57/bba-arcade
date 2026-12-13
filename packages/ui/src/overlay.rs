@@ -5,10 +5,10 @@
 //! - events `labels` / `addlabel` / `label`: world-space labels (styles `q`, `price`, `warn`, `name`)
 //! - event `say`: speech bubbles over characters; event `tags`: name tags over other players
 //!
-//! Toasts and world-space things hide while a menu is up ([`bba_web::Shell::menu`]); world-space things also hide
+//! Toasts hide outside play ([`bba_web::Screen`]), world-space things on the title screen; world-space things also hide
 //! beyond their distance.
 use crate::{Face, Rich, Theme, css_color};
-use bba_web::{FloatText, GameEvent, Shell, Toast};
+use bba_web::{FloatText, GameEvent, Screen, Toast};
 use bevy::prelude::*;
 use bevy::text::TextLayout;
 use bevy::ui::{UiTransform, Val2};
@@ -57,12 +57,11 @@ fn pop(age: f32) -> f32 {
     0.35 + 0.65 * (1.0 + (c + 1.0) * x * x * x + c * x * x)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn toasts(mut cmd: Commands, theme: Res<Theme>, time: Res<Time>, shell: Res<Shell>, mut ev: MessageReader<Toast>, mut col: Query<(Entity, &mut Node), With<ToastColumn>>,
+fn toasts(mut cmd: Commands, theme: Res<Theme>, time: Res<Time>, screen: Res<State<Screen>>, mut ev: MessageReader<Toast>, mut col: Query<(Entity, &mut Node), With<ToastColumn>>,
     mut q: Query<(Entity, &mut ToastT, &mut UiTransform)>, kids: Query<&Children, With<ToastColumn>>) {
     let Ok((colm, mut cn)) = col.single_mut() else { ev.clear(); return; };
     // not over the title or the pause menu (they wait, and stay as long as they had left)
-    let d = if shell.menu || shell.paused { Display::None } else { Display::Flex };
+    let d = if *screen.get() == Screen::Play { Display::Flex } else { Display::None };
     if cn.display != d { cn.display = d; }
     for t in ev.read() {
         let (face, size, color, bg) = if t.big { (Face::Display, 26.0, theme.c.gold, Color::srgba(0.094, 0.063, 0.035, 0.88)) } else { (Face::Body, 15.0, theme.c.text, theme.c.panel) };
@@ -117,7 +116,6 @@ fn v3(v: &serde_json::Value) -> Vec3 {
     Vec3::new(f(0), f(1), f(2))
 }
 
-#[allow(clippy::too_many_arguments)]
 fn events(mut cmd: Commands, theme: Res<Theme>, mut ev: MessageReader<GameEvent>, layer: Query<Entity, With<WorldLayer>>, mut placed: ResMut<Placed>,
     kids: Query<&Children>, mut rich: Query<&mut Rich>, mut anchors: Query<&mut Anchored>, mut bub: Query<&mut BubbleT>) {
     let Ok(l) = layer.single() else { ev.clear(); return; };
@@ -185,15 +183,14 @@ fn project(cam: &(&Camera, &GlobalTransform), p: Vec3) -> Option<(Vec2, f32)> {
     c.world_to_viewport(gt, p).ok().map(|s| (s, depth))
 }
 
-#[allow(clippy::type_complexity)]
-fn place(mut cmd: Commands, time: Res<Time>, shell: Res<Shell>, cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+fn place(mut cmd: Commands, time: Res<Time>, screen: Res<State<Screen>>, cams: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
     mut anchored: Query<(Entity, &Anchored, &mut Node, &mut Visibility, &ComputedNode, Option<&mut BubbleT>, Option<&mut UiTransform>), Without<Floater>>,
     mut floats: Query<(Entity, &mut Floater, &mut Node, &mut Visibility, &ComputedNode, &mut UiTransform, &mut TextColor), Without<Anchored>>) {
     let cam = cams.iter().find(|(c, _)| c.is_active);
     let dt = time.delta_secs();
     let size = |n: &ComputedNode| n.size() * n.inverse_scale_factor();
     for (_, a, mut node, mut vis, cn, bubble, tf) in &mut anchored {
-        let mut show = !shell.menu;
+        let mut show = *screen.get() != Screen::Title;
         if let Some(mut b) = bubble { b.0 -= dt; show &= b.0 > 0.0; }
         let at = cam.as_ref().filter(|_| show).and_then(|c| project(c, a.p)).filter(|(_, d)| *d <= a.d);
         match at {

@@ -19,3 +19,6 @@ wasm-bindgen.workspace = true
 js-sys.workspace = true
 web-sys = { workspace = true, features = ["Response", "WebSocket", "MessageEvent", "BinaryType"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
+
+[lints]
+workspace = true

@@ -6,7 +6,7 @@ use bba_ui::arc::{Arc, ArcProgress};
 use bba_ui::fx::ScreenFx;
 use bba_ui::widgets::{Bar, BtnLook, Clicked, Ring};
 use bba_ui::{Face, FrameStats, Rich, Theme, hex};
-use bba_web::{GameEvent, Hud, Settings, Shell, View, command, persist, sfx_me, toast_me};
+use bba_web::{GameEvent, Hud, Screen, Settings, Shell, View, command, persist, sfx_me, toast_me};
 use bevy::prelude::*;
 use bevy::render::view::ColorGrading;
 use bevy::ui::UiTransform;
@@ -17,7 +17,7 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Montage>().init_resource::<HudMemo>()
             .add_systems(Startup, setup)
-            .add_systems(Update, (show, stats, dam_strip, pockets, rings, events, montage, coins, screen, victory_buttons));
+            .add_systems(Update, (show, stats, dam_strip, pockets, rings, events, montage, coins, screen_fx, victory_buttons));
     }
 }
 
@@ -169,9 +169,8 @@ struct VictoryText;
 
 fn display(on: bool) -> Display { if on { Display::Flex } else { Display::None } }
 
-#[allow(clippy::type_complexity)]
-fn show(mode: Res<Mode>, shell: Res<Shell>, hud: Res<Hud>, memo: Res<HudMemo>, mut root: Query<&mut Node, (With<HudRoot>, Without<Part>)>, mut parts: Query<(&Part, &mut Node), Without<HudRoot>>) {
-    if let Ok(mut n) = root.single_mut() { let d = display(mode.play); if n.display != d { n.display = d; } }
+fn show(mode: Res<Mode>, screen: Res<State<Screen>>, shell: Res<Shell>, hud: Res<Hud>, memo: Res<HudMemo>, mut root: Query<&mut Node, (With<HudRoot>, Without<Part>)>, mut parts: Query<(&Part, &mut Node), Without<HudRoot>>) {
+    if let Ok(mut n) = root.single_mut() { let d = display(*screen.get() != Screen::Title); if n.display != d { n.display = d; } }
     let h = &hud.data;
     let room_on = h.get("_room").is_some() || mode.room.is_some();
     for (p, mut n) in &mut parts {
@@ -182,7 +181,7 @@ fn show(mode: Res<Mode>, shell: Res<Shell>, hud: Res<Hud>, memo: Res<HudMemo>, m
             Part::Gnaw => hud.f("gnaw") >= 0.0 && h.get("gnaw").is_some(),
             Part::Charge => hud.f("charge") > 0.0,
             Part::Dead => hud.b("alive") == Some(false),
-            Part::Hint => !shell.locked && !shell.paused && !memo.victory,
+            Part::Hint => !shell.locked && *screen.get() == Screen::Play && !memo.victory,
             Part::Room => room_on,
             Part::Victory => memo.victory,
         };
@@ -199,7 +198,6 @@ fn fmt(n: f32) -> String {
     if neg { format!("-{out}") } else { out }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn stats(hud: Res<Hud>, set: Res<Settings>, frames: Res<FrameStats>, mut memo: ResMut<HudMemo>, mut slots: Query<(&Slot, &mut Rich)>, mut bars: Query<(&BarK, &mut Bar)>, time: Res<Time>, mode: Res<Mode>) {
     memo.fps_t -= time.delta_secs();
     let fps_tick = memo.fps_t <= 0.0;
@@ -210,13 +208,13 @@ fn stats(hud: Res<Hud>, set: Res<Settings>, frames: Res<FrameStats>, mut memo: R
     let d = &h["dam"];
     for (s, mut r) in &mut slots {
         let txt = match s {
-            Slot::Loc => format!("{}/5 · {}", hud.f("loc") as i32 + 1, hud.s("locName").to_uppercase()),
+            Slot::Loc => format!("{}/5 Â· {}", hud.f("loc") as i32 + 1, hud.s("locName").to_uppercase()),
             Slot::Rating => fmt(hud.f("rating")),
             Slot::Total => format!("Best Dam total: <b>{}</b>", fmt(hud.f("total"))),
             Slot::Goal => goal_line(d, wave),
             Slot::Info => info_line(d, h),
             Slot::Rend if !set.show_fps => String::new(),
-            Slot::Rend => format!("{} · {:.0} fps", if bba_web::backend() == "webgpu" { "WebGPU" } else if bba_web::backend() == "webgl2" { "WebGL2" } else { "native" }, frames.fps),
+            Slot::Rend => format!("{} Â· {:.0} fps", if bba_web::backend() == "webgpu" { "WebGPU" } else if bba_web::backend() == "webgl2" { "WebGL2" } else { "native" }, frames.fps),
             Slot::Quest => hud.s("quest").into(),
             Slot::Held => hud.s("held").into(),
             Slot::Prompt => hud.s("prompt").into(),
@@ -236,7 +234,7 @@ fn room_text(mode: &Mode) -> String {
     let Some(r) = &mode.room else { return String::new(); };
     let code = format!("<span style=\"color:var(--gold)\"><b>{}</b></span>", r.code);
     if r.host {
-        let who = if r.peers.is_empty() { "<small>waiting for friends...</small>".to_string() } else { format!("<small>{}</small>", r.peers.join(" · ")) };
+        let who = if r.peers.is_empty() { "<small>waiting for friends...</small>".to_string() } else { format!("<small>{}</small>", r.peers.join(" Â· ")) };
         format!("room {code}{who}")
     } else { format!("in room {code}<small>{}</small>", if r.ok { "connected" } else { "connecting..." }) }
 }
@@ -246,8 +244,8 @@ fn goal_line(d: &Value, wave: &Value) -> String {
     if d.get("goal").is_none() { return String::new(); }
     let wt = if f(wave, "boss") >= 0.0 && wave.get("boss").is_some_and(|b| !b.is_null()) { "<b style=\"color:var(--bad)\">BOSS INCOMING</b>".to_string() }
         else if f(wave, "t") >= 0.0 { let t = f(wave, "t"); format!("next wave in {}:{:02}", (t / 60.0).floor(), (t % 60.0).floor()) } else { String::new() };
-    format!("goal <b>{:.1} m</b> · <b style=\"color:var(--gold)\">{}%</b>{}{}", f(d, "goal"), (f(d, "prog") * 100.0).floor(),
-        if d.get("done").and_then(|x| x.as_bool()).unwrap_or(false) { " · finished!" } else { "" }, if wt.is_empty() { String::new() } else { format!(" · {wt}") })
+    format!("goal <b>{:.1} m</b> Â· <b style=\"color:var(--gold)\">{}%</b>{}{}", f(d, "goal"), (f(d, "prog") * 100.0).floor(),
+        if d.get("done").and_then(|x| x.as_bool()).unwrap_or(false) { " Â· finished!" } else { "" }, if wt.is_empty() { String::new() } else { format!(" Â· {wt}") })
 }
 
 fn info_line(d: &Value, h: &Value) -> String {
@@ -257,15 +255,14 @@ fn info_line(d: &Value, h: &Value) -> String {
     let rise = ((f("pond") - f("base")) * f("goal")).max(0.0);
     let leakiest = cols.iter().map(|c| c.get(2).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32).sum::<f32>() / cols.len() as f32;
     let mut s = if rise < 0.05 { "<span style=\"color:var(--bad)\">the river runs straight over. build every column up</span>".to_string() }
-        else if f("pond") >= f("max") - 0.002 { format!("pond full · +{rise:.2} m") }
-        else { format!("pond +{rise:.2} m · <span style=\"color:#9ed4ff\">spilling at column {}</span>", f("low") as i32 + 1) };
-    if leakiest > 0.45 { s += " · <span style=\"color:#e8c890\">leaky: add mud</span>"; }
-    if h.get("catching").and_then(|x| x.as_bool()).unwrap_or(false) { s += &format!(" · {} pond fish", h.get("pond").and_then(|x| x.as_u64()).unwrap_or(0)); }
+        else if f("pond") >= f("max") - 0.002 { format!("pond full Â· +{rise:.2} m") }
+        else { format!("pond +{rise:.2} m Â· <span style=\"color:#9ed4ff\">spilling at column {}</span>", f("low") as i32 + 1) };
+    if leakiest > 0.45 { s += " Â· <span style=\"color:#e8c890\">leaky: add mud</span>"; }
+    if h.get("catching").and_then(|x| x.as_bool()).unwrap_or(false) { s += &format!(" Â· {} pond fish", h.get("pond").and_then(|x| x.as_u64()).unwrap_or(0)); }
     s
 }
 
 /// the dam, bank to bank: tan = loose twigs (leaky), brown = packed mud (sealed); blue = the pond
-#[allow(clippy::type_complexity)]
 fn dam_strip(mut cmd: Commands, hud: Res<Hud>, time: Res<Time>, strip: Query<(Entity, Option<&Children>), With<Strip>>, cols: Query<(Entity, &Col)>,
     mut nodes: Query<&mut Node, Without<Col>>, pond: Query<Entity, With<StripPond>>, base: Query<Entity, With<StripBase>>, mut bgs: Query<&mut BackgroundColor>, kids: Query<&Children>) {
     let d = &hud.data["dam"];
@@ -342,7 +339,6 @@ fn rings(hud: Res<Hud>, th: Res<Theme>, mut ring: Query<(&mut Ring, &mut BorderC
     if k > 0.0 && let Ok(mut a) = charge.single_mut() { a.set_if_neq(ArcProgress { k, color: if k >= 1.0 { th.c.gold } else { hex(0xffb347) } }); }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn events(mut ev: MessageReader<GameEvent>, mut memo: ResMut<HudMemo>, mut mont: ResMut<Montage>, mut fx: ResMut<ScreenFx>, mut mode: ResMut<Mode>, time: Res<Time>,
     mut slots: Query<(&Slot, &mut Rich), Without<VictoryText>>, mut bars: Query<(&BarK, &mut Bar)>, mut vt: Query<&mut Rich, With<VictoryText>>) {
     for e in ev.read() {
@@ -382,7 +378,7 @@ fn events(mut ev: MessageReader<GameEvent>, mut memo: ResMut<HudMemo>, mut mont:
                 bba_web::capture(false);
                 let s = |k: &str| o.get(k).map(|v| v.as_str().map(String::from).unwrap_or_else(|| fmt(v.as_f64().unwrap_or(0.0) as f32))).unwrap_or_default();
                 if let Ok(mut r) = vt.single_mut() {
-                    r.0 = format!("the mothership is scrap. every wolf, bear, lion, army and alien now knows: nobody builds dams like you.<br><br><small>Best Dam total: <b>{}</b> · twig bundles placed: {} · things bonked: {} · sold: {} · bosses: {} · time: {}</small>",
+                    r.0 = format!("the mothership is scrap. every wolf, bear, lion, army and alien now knows: nobody builds dams like you.<br><br><small>Best Dam total: <b>{}</b> Â· twig bundles placed: {} Â· things bonked: {} Â· sold: {} Â· bosses: {} Â· time: {}</small>",
                         s("total"), s("logs"), s("kills"), s("sold"), s("bosses"), s("time"));
                 }
             }
@@ -432,12 +428,12 @@ fn montage(mut cmd: Commands, th: Res<Theme>, time: Res<Time>, mut m: ResMut<Mon
         if popped && !m.popped[i] { m.popped[i] = true; sfx_me("mpop", i as f32); }
         let txt: String = s.chars().take(typed).collect();
         let mult = format!("{}", (mult * 100.0).round() / 100.0);
-        let line = if popped { format!("{txt} <span style=\"color:var(--gold)\">×{mult}</span>") } else { txt };
+        let line = if popped { format!("{txt} <span style=\"color:var(--gold)\">Ã—{mult}</span>") } else { txt };
         if let Some(&e) = kids.get(i) && let Ok((mut r, _)) = texts.get_mut(e) { r.set_if_neq(Rich(line)); }
     }
     if t >= n as f32 * ROW + 0.12 && !m.total_shown {
         m.total_shown = true;
-        if let Some(&e) = kids.get(n) && let Ok((mut r, _)) = texts.get_mut(e) { r.0 = format!("×{:.2} value", m.total); }
+        if let Some(&e) = kids.get(n) && let Ok((mut r, _)) = texts.get_mut(e) { r.0 = format!("Ã—{:.2} value", m.total); }
         sfx_me("coin", 0.0);
     }
     if t > end {
@@ -450,15 +446,15 @@ fn montage(mut cmd: Commands, th: Res<Theme>, time: Res<Time>, mut m: ResMut<Mon
 /// the coin counter rolls up to its target
 fn coins(hud: Res<Hud>, time: Res<Time>, mut memo: ResMut<HudMemo>, mut q: Query<(&Slot, &mut Rich)>) {
     let tg = hud.f("coins");
-    if memo.coins == tg { return; }
+    if (memo.coins - tg).abs() < 1e-3 { return; }
     let d = tg - memo.coins;
     memo.coins = if d.abs() < 1.0 { tg } else { memo.coins + d * (time.delta_secs() * 8.0).min(1.0) };
     for (s, mut r) in &mut q { if *s == Slot::Coins { r.set_if_neq(Rich(fmt(memo.coins))); } }
 }
 
 /// damage flash, under-water tint, and the world losing its colour as health drops
-fn screen(hud: Res<Hud>, view: Res<View>, mode: Res<Mode>, mut fx: ResMut<ScreenFx>, mut memo: ResMut<HudMemo>, mut cam: Query<&mut ColorGrading, With<MainCam>>) {
-    fx.tint = view.under && mode.play;
+fn screen_fx(hud: Res<Hud>, view: Res<View>, screen: Res<State<Screen>>, mut fx: ResMut<ScreenFx>, mut memo: ResMut<HudMemo>, mut cam: Query<&mut ColorGrading, With<MainCam>>) {
+    fx.tint = view.under && *screen.get() != Screen::Title;
     if !hud.fresh { return; }
     let hp = hud.f("hp");
     if hp < memo.last_hp - 0.5 { fx.flash(Color::srgba(1.0, 0.16, 0.08, 0.6)); }

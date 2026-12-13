@@ -37,7 +37,7 @@ pub const BROKERS: &[&str] = &["wss://broker.emqx.io:8084/mqtt", "wss://broker.h
 
 fn brokers() -> Vec<String> {
     let cfg = web_sys::window().and_then(|w| js_sys::Reflect::get(&w, &"BBA_RELAYS".into()).ok())
-        .filter(|v| js_sys::Array::is_array(v))
+        .filter(js_sys::Array::is_array)
         .map(|v| js_sys::Array::from(&v).iter().filter_map(|x| x.as_string()).filter(|s| !s.is_empty()).collect::<Vec<_>>())
         .unwrap_or_default();
     if cfg.is_empty() { BROKERS.iter().map(|s| s.to_string()).collect() } else { cfg }
@@ -353,7 +353,9 @@ struct Inner { hub: Hub, assigned: bool, known: HashSet<String>, host_id: Option
 /// ever talk to the host (star topology, like the arcade's signal worker).
 pub struct RelaySignaller(Inner);
 // SAFETY: matchbox requires Send + Sync, but wasm32 runs this on a single thread and the value never leaves it.
+#[allow(unsafe_code)]
 unsafe impl Send for RelaySignaller {}
+#[allow(unsafe_code)]
 unsafe impl Sync for RelaySignaller {}
 
 #[async_trait(?Send)]

@@ -32,9 +32,7 @@ pub struct Sp {
 const D: Sp = Sp { key: "", n: "", k: Kind::Loot, w: 0.0, rating: 0.0, c: 0xffffff, ring: 0, hard: 1.0, glow: 0, hp: 0.0, food: 0.0, heal: 0.0, belly: 0, len: 0.0,
     bite: 0.0, zap: 0.0, thin: false, slip: 1.0, stripes: false, whisk: false, hunt: false, beh: Beh::None, dmg: 0.0, r: 0.0, big: false, bx: [0.0; 3], crate_: false };
 const fn wood(key: &'static str, n: &'static str, w: f32, rating: f32, c: u32, ring: u32, hard: f32, glow: u32) -> Sp { Sp { key, n, k: Kind::Wood, w, rating, c, ring, hard, glow, ..D } }
-#[allow(clippy::too_many_arguments)]
 const fn fish(key: &'static str, n: &'static str, w: f32, hp: f32, food: f32, heal: f32, c: u32, belly: u32, len: f32) -> Sp { Sp { key, n, k: Kind::Fish, w, hp, food, heal, c, belly, len, ..D } }
-#[allow(clippy::too_many_arguments)]
 const fn critter(key: &'static str, n: &'static str, beh: Beh, w: f32, hp: f32, dmg: f32, food: f32, heal: f32, c: u32, r: f32) -> Sp { Sp { key, n, k: Kind::Critter, beh, w, hp, dmg, food, heal, c, r, ..D } }
 const fn item(key: &'static str, n: &'static str, k: Kind, w: f32, r: f32, c: u32) -> Sp { Sp { key, n, k, w, r, c, ..D } }
 const fn boxed(key: &'static str, n: &'static str, k: Kind, w: f32, bx: [f32; 3], c: u32) -> Sp { Sp { key, n, k, w, bx, c, ..D } }

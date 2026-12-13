@@ -14,3 +14,6 @@ rapier = ["dep:bevy_rapier3d"]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_pbr", "bevy_render", "bevy_mesh"] }
 bevy_rapier3d = { workspace = true, optional = true }
 bba-core.workspace = true
+
+[lints]
+workspace = true

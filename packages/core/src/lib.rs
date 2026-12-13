@@ -35,37 +35,44 @@ pub fn fbm(x: f32, z: f32, s: f32) -> f32 { vnoise(x * 0.035, z * 0.035, s) * 0.
 #[derive(Clone)]
 pub struct Rng(pub u32);
 impl Rng {
-    pub fn next(&mut self) -> f32 {
+    /// the next number in 0..1
+    pub fn unit(&mut self) -> f32 {
         self.0 = self.0.wrapping_add(0x6D2B79F5);
         let a = self.0;
         let mut t = (a ^ (a >> 15)).wrapping_mul(1 | a);
         t = (t.wrapping_add((t ^ (t >> 7)).wrapping_mul(61 | t))) ^ t;
         ((t ^ (t >> 14)) as f64 / 4294967296.0) as f32
     }
-    pub fn range(&mut self, a: f32, b: f32) -> f32 { a + self.next() * (b - a) }
-    pub fn pick<'a, T>(&mut self, v: &'a [T]) -> &'a T { &v[((self.next() * v.len() as f32) as usize).min(v.len() - 1)] }
+    pub fn range(&mut self, a: f32, b: f32) -> f32 { a + self.unit() * (b - a) }
+    pub fn pick<'a, T>(&mut self, v: &'a [T]) -> &'a T { &v[((self.unit() * v.len() as f32) as usize).min(v.len() - 1)] }
     pub fn wpick<T: Copy>(&mut self, list: &[(T, f32)]) -> T {
         let s: f32 = list.iter().map(|i| i.1).sum();
-        let mut r = self.next() * s;
+        let mut r = self.unit() * s;
         for i in list { r -= i.1; if r <= 0.0 { return i.0; } }
         list[list.len() - 1].0
     }
     pub fn gauss(&mut self) -> f32 {
         let mut u = 0.0; let mut v = 0.0;
-        while u == 0.0 { u = self.next(); } while v == 0.0 { v = self.next(); }
+        while u == 0.0 { u = self.unit(); } while v == 0.0 { v = self.unit(); }
         (-2.0 * u.ln()).sqrt() * (2.0 * PI * v).cos()
     }
 }
 
-/// general-purpose (non-seeded) randomness, for anything cosmetic
-pub fn rnd() -> f32 { fastrand_f32() }
+/// The game's general randomness. Each thread has a stream starting from [`rnd_seed`]; [`seed_rnd`] restarts this
+/// thread's. A single-threaded schedule (always on wasm; recordings, replays and tests on the desktop) draws every
+/// number from one stream, so the same seed gives the same game.
+pub fn rnd() -> f32 { R.with(|r| r.borrow_mut().unit()) }
 pub fn rand(a: f32, b: f32) -> f32 { a + rnd() * (b - a) }
-thread_local! { static R: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng(seed0())); }
+/// the seed the streams start from (picked once per run)
+pub fn rnd_seed() -> u32 { *SEED.get_or_init(seed0) }
+/// restart this thread's stream from `seed` (replays and tests)
+pub fn seed_rnd(seed: u32) { R.with(|r| *r.borrow_mut() = Rng(seed)); }
+static SEED: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+thread_local! { static R: std::cell::RefCell<Rng> = std::cell::RefCell::new(Rng(rnd_seed())); }
 #[cfg(target_arch = "wasm32")]
 fn seed0() -> u32 { (js_sys::Math::random() * 4294967295.0) as u32 }
 #[cfg(not(target_arch = "wasm32"))]
 fn seed0() -> u32 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ d.as_secs() as u32).unwrap_or(7) }
-fn fastrand_f32() -> f32 { R.with(|r| r.borrow_mut().next()) }
 
 pub fn hex(c: u32) -> Color { Color::srgb_u8((c >> 16) as u8, (c >> 8 & 255) as u8, (c & 255) as u8) }
 pub fn hexl(c: u32) -> LinearRgba { hex(c).to_linear() }

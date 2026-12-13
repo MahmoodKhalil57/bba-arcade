@@ -31,8 +31,9 @@ export async function serve(root = dist) {
     const p = path.join(root, f);
     fs.readFile(p, (e, d) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'content-type': MIME[path.extname(p)] || 'application/octet-stream', 'content-length': d.length }); r.end(d); });
   });
-  await new Promise(r => srv.listen(0, '127.0.0.1', r));
-  return { base: `http://127.0.0.1:${srv.address().port}/`, close: () => srv.close() };
+  await new Promise(r => srv.listen(0, '127.0.0.1', () => r(null)));
+  const port = /** @type {import('node:net').AddressInfo} */ (srv.address()).port;
+  return { base: `http://127.0.0.1:${port}/`, close: () => srv.close() };
 }
 
 /** Chrome with the renderer the flags ask for */

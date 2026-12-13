@@ -29,15 +29,15 @@ static Q: Mutex<Vec<Fx>> = Mutex::new(Vec::new());
 static SHAKE: Mutex<f32> = Mutex::new(0.0);
 
 /// `n` little cubes of colour `c` flying out of `p` and falling
-pub fn burst(p: Vec3, c: u32, n: u32, spd: f32, size: f32) { echo::custom("burst", vec![p.x, p.y, p.z, c as f32, n as f32, spd, size, 0.0]); Q.lock().unwrap().push(Fx::Burst { p, c, n, spd, size, grav: 14.0 }); }
+pub fn burst(p: Vec3, c: u32, n: u32, spd: f32, size: f32) { echo::custom("burst", vec![p.x, p.y, p.z, c as f32, n as f32, spd, size, 0.0]); lock(&Q).push(Fx::Burst { p, c, n, spd, size, grav: 14.0 }); }
 /// like [`burst`], but the bits float up (smoke, sparks)
-pub fn puff(p: Vec3, c: u32, n: u32, spd: f32, size: f32) { echo::custom("burst", vec![p.x, p.y, p.z, c as f32, n as f32, spd, size, 1.0]); Q.lock().unwrap().push(Fx::Burst { p, c, n, spd, size, grav: -2.0 }); }
+pub fn puff(p: Vec3, c: u32, n: u32, spd: f32, size: f32) { echo::custom("burst", vec![p.x, p.y, p.z, c as f32, n as f32, spd, size, 1.0]); lock(&Q).push(Fx::Burst { p, c, n, spd, size, grav: -2.0 }); }
 /// an expanding fireball of radius `r` with a flash of light
-pub fn boom(p: Vec3, r: f32, c: u32) { echo::custom("boom", vec![p.x, p.y, p.z, r, c as f32]); Q.lock().unwrap().push(Fx::Boom { p, r, c }); }
+pub fn boom(p: Vec3, r: f32, c: u32) { echo::custom("boom", vec![p.x, p.y, p.z, r, c as f32]); lock(&Q).push(Fx::Boom { p, r, c }); }
 /// kick the camera (0.02 small, 0.07 huge); it decays by itself
-pub fn shake(a: f32) { echo::custom("shake", vec![a]); let mut s = SHAKE.lock().unwrap(); *s = s.max(a); }
+pub fn shake(a: f32) { echo::custom("shake", vec![a]); let mut s = lock(&SHAKE); *s = s.max(a); }
 /// the current shake amount (see [`apply_shake`])
-pub fn shake_amt() -> f32 { *SHAKE.lock().unwrap() }
+pub fn shake_amt() -> f32 { *lock(&SHAKE) }
 /// jitter a camera transform by the current shake
 pub fn apply_shake(tf: &mut Transform) {
     let sh = shake_amt();
@@ -83,8 +83,8 @@ fn squash(time: Res<Time>, mut q: Query<(&mut Squash, &mut Transform)>) {
 }
 
 fn spawn_fx(mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, parts: Query<(), With<Part>>, time: Res<Time>) {
-    { let mut s = SHAKE.lock().unwrap(); *s = (*s - time.delta_secs() * 0.15).max(0.0); }
-    let list: Vec<Fx> = std::mem::take(&mut *Q.lock().unwrap());
+    { let mut s = lock(&SHAKE); *s = (*s - time.delta_secs() * 0.15).max(0.0); }
+    let list: Vec<Fx> = std::mem::take(&mut *lock(&Q));
     if list.is_empty() { return; }
     let mut n_live = parts.iter().count();
     let cube = kit.mesh(&mut meshes, Shape::Box(1.0, 1.0, 1.0));
@@ -135,3 +135,6 @@ fn run_booms(time: Res<Time>, mut cmd: Commands, mut q: Query<(Entity, &mut Boom
         if let Some(mut m) = mats.get_mut(&b.mat) { m.base_color = m.base_color.with_alpha(0.85 * (1.0 - k)); }
     }
 }
+
+/// lock, even if a panic elsewhere poisoned the mutex (the data is plain values, still usable)
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> { m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }

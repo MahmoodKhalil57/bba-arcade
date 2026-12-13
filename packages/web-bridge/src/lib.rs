@@ -9,6 +9,7 @@
 //!   (`window.BBA`), for automated tests and dev tools; it never draws them.
 //! - In: [`ui_command`] (exported to JS, and callable from Rust) becomes a [`UiCmd`] message. The page's pointer
 //!   lock (`lock 1/0`) is kept in the [`Shell`] resource; `setting <name> <value>` edits the [`Settings`].
+//! - [`Screen`]: where the player is (title, playing, paused), a Bevy state every package and game follows.
 //! - The page: [`capture`] the mouse, [`fullscreen`], [`backend`] name, [`open_url`], URL switches with [`url_flag`].
 //! - [`settings`]: the player's settings (volume, sensitivity, field of view, shadows...), kept between visits.
 //! - [`echo`]: while hosting a co-op game, every sound, toast and effect is also queued for the guests.
@@ -17,7 +18,7 @@ pub mod echo;
 pub mod persist;
 pub mod settings;
 
-pub use settings::{SENS_BASE, Settings};
+pub use settings::{Level, SENS_BASE, Settings, Switch};
 
 use bevy::prelude::*;
 use echo::{Echo, fwd};
@@ -77,23 +78,23 @@ impl View {
     pub fn right(&self) -> Vec3 { Vec3::new(-self.yaw.cos(), 0.0, self.yaw.sin()) }
 }
 
-/// state shared between the page, the game and the presentation packages
-#[derive(Resource)]
+/// where the player is. The game moves Title -> Play; bba-ui's pause menu moves Play <-> Paused.
+/// On the title screen world sounds and world labels stay quiet; play input only counts in `Play`.
+#[derive(States, Default, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Screen { #[default] Title, Play, Paused }
+
+/// what the page and the input devices are doing (facts, not a mode: any mix is possible)
+#[derive(Resource, Default)]
 pub struct Shell {
     /// the mouse is captured (pointer lock)
     pub locked: bool,
     /// the game wants the mouse captured on the next click (set with [`capture`])
     pub want_capture: bool,
-    /// the pause menu is open (bba-ui): games ignore play input
-    pub paused: bool,
-    /// a menu covers the game (a title screen): world sounds and world labels stay quiet
-    pub menu: bool,
     /// a text field has the keyboard: games should ignore key presses
     pub typing: bool,
     /// a co-op session is on: the world can't stop for a menu (set by the game)
     pub online: bool,
 }
-impl Default for Shell { fn default() -> Self { Shell { locked: false, want_capture: false, paused: false, menu: true, typing: false, online: false } } }
 
 // ---------------------------------------------------------------- the queue
 
@@ -235,6 +236,8 @@ pub fn reload() {
 pub fn ui_command(cmd: String, arg: String) { bus().cmds.push((cmd, arg)); }
 /// the same, from Rust
 pub fn command(cmd: &str, arg: &str) { ui_command(cmd.into(), arg.into()); }
+/// drop everything queued (a new app in the same process, e.g. the next headless test, starts clean)
+pub fn clear_bus() { *bus() = Bus::default(); }
 
 // ---------------------------------------------------------------- plugin
 
@@ -246,7 +249,8 @@ pub struct BridgePlugin;
 impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<UiCmd>().add_message::<Toast>().add_message::<FloatText>().add_message::<Sfx>().add_message::<GameEvent>()
-            .init_resource::<Shell>().init_resource::<Hud>().init_resource::<View>().insert_resource(settings::load())
+            .init_state::<Screen>().init_resource::<Shell>().init_resource::<Hud>().init_resource::<View>().init_resource::<Settings>()
+            .add_systems(PreStartup, settings::load)
             .add_systems(PreUpdate, drain.in_set(BusSet).after(bevy::input::InputSystems))
             .add_systems(Last, settings::save);
         #[cfg(not(target_arch = "wasm32"))]

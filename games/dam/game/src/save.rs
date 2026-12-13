@@ -73,16 +73,16 @@ fn apply(s: SaveData, prog: &mut Prog, dam: &mut Dam, st: &mut SaveSt, load: &mu
     load.write(LoadLevel);
 }
 
-fn commands(mut ev: MessageReader<UiCmd>, mut prog: ResMut<Prog>, mut dam: ResMut<Dam>, mut st: ResMut<SaveSt>, mut load: MessageWriter<LoadLevel>) {
+fn commands(mut ev: MessageReader<crate::cmd::GameCmd>, mut prog: ResMut<Prog>, mut dam: ResMut<Dam>, mut st: ResMut<SaveSt>, mut load: MessageWriter<LoadLevel>) {
     for c in ev.read() {
-        match c.cmd.as_str() {
+        match c {
             // the title screen says the player pressed New game / Play: start saving from now on
-            "start" => st.started = true,
-            "load" => match serde_json::from_str::<SaveData>(&c.arg) {
+            crate::cmd::GameCmd::Start => st.started = true,
+            crate::cmd::GameCmd::Load(json) => match serde_json::from_str::<SaveData>(json) {
                 Ok(s) => { apply(s, &mut prog, &mut dam, &mut st, &mut load); st.started = true; }
                 Err(e) => warn!("bad save: {e}"),
             },
-            "save" => persist::request(),
+            crate::cmd::GameCmd::Save => persist::request(),
             _ => {}
         }
     }
@@ -112,7 +112,6 @@ fn autosave(net: Res<crate::net::Net>, time: Res<Time>, mut st: ResMut<SaveSt>, 
 
 /// the pause menu's "Save & quit to title": save now (mid-travel the last autosave stands), then start over on the
 /// title screen (which also leaves a co-op room)
-#[allow(clippy::too_many_arguments)]
 fn quit(mut ev: MessageReader<bba_ui::menu::Quit>, net: Res<crate::net::Net>, st: Res<SaveSt>, prog: Res<Prog>, dam: Res<Dam>, bq: Query<&Beaver>, travel: Res<crate::combat::TravelSt>) {
     if ev.read().count() == 0 { return; }
     if can_save(&st, &net, &travel, &dam) { write(&prog, &dam, &bq); }

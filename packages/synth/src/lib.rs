@@ -17,10 +17,10 @@
 //!   sound like a machine gun.
 //! - Positional sounds fade between `near` and `far` metres from the camera ([`bba_web::View`]), pan left/right and
 //!   get more reverb with distance. Under water ([`bba_web::View::under`]) everything is muffled.
-//! - Sounds are skipped while a menu covers the game ([`bba_web::Shell::menu`]). Volume and mute are the player's
+//! - Sounds are skipped on the title screen ([`bba_web::Screen::Title`]). Volume and mute are the player's
 //!   [`bba_web::Settings`]; the "mute" control (`M` by default, rebindable through bba-input) toggles it.
 use bba_input::{AddControls, Control, Controls, key};
-use bba_web::{Settings, Sfx, Shell, View};
+use bba_web::{Screen, Settings, Sfx, View};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -70,14 +70,14 @@ impl Voice<'_> {
     /// play more of the sound `ms` milliseconds later (same pitch, same place)
     pub fn later(&mut self, ms: f32, f: impl FnOnce(&mut Self)) { self.at += ms as f64 / 1000.0; f(self); self.at -= ms as f64 / 1000.0; }
 
-    fn osc(&mut self, f: f32, f2: Option<f32>, d: f32, w: Wave, v: f32) {
+    fn osc(&self, f: f32, f2: Option<f32>, d: f32, w: Wave, v: f32) {
         let dz = self.pitch * (1.0 + (bba_core::rnd() - 0.5) * 0.012);
         #[cfg(target_arch = "wasm32")]
         self.eng.tone(self.at, f * dz, f2.map(|x| x * dz), d, w, v, self.route);
         #[cfg(not(target_arch = "wasm32"))]
         let _ = (f, f2, d, w, v, dz);
     }
-    fn hiss(&mut self, d: f32, v: f32, fq: f32, fq2: Option<f32>, kind: Filter, q: f32) {
+    fn hiss(&self, d: f32, v: f32, fq: f32, fq2: Option<f32>, kind: Filter, q: f32) {
         #[cfg(target_arch = "wasm32")]
         self.eng.noise(self.at, d, v, fq, fq2, kind, q, self.pitch, self.route);
         #[cfg(not(target_arch = "wasm32"))]
@@ -90,13 +90,17 @@ pub struct SynthPlugin { pub sounds: &'static [Sound] }
 #[derive(Resource)]
 struct Table { sounds: HashMap<&'static str, Sound>, last: HashMap<&'static str, f64>, rr: HashMap<&'static str, usize> }
 
-const CONTROLS: &[Control] = &[Control::new("mute", "Sound on / off", &[key(KeyCode::KeyM)])];
+/// sound on / off
+pub const MUTE: Control = Control::new("mute", "Sound on / off", &[key(KeyCode::KeyM)]);
+const CONTROLS: &[Control] = &[MUTE];
 
 impl Plugin for SynthPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Table { sounds: self.sounds.iter().map(|s| (s.name, *s)).collect(), last: default(), rr: default() })
             .add_controls(CONTROLS)
-            .add_systems(PostUpdate, (unlock, mute, volume, play, under));
+            .add_systems(PostUpdate, (unlock, mute, play, under));
+        #[cfg(target_arch = "wasm32")]
+        app.add_systems(PostUpdate, volume);
     }
 }
 
@@ -113,20 +117,19 @@ fn unlock(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>)
 }
 
 fn mute(c: Controls, mut set: ResMut<Settings>) {
-    if c.just_pressed("mute") {
+    if c.just_pressed(MUTE) {
         set.muted = !set.muted;
         bba_web::toast_me(if set.muted { "sound off" } else { "sound on" }, false, 1200);
     }
 }
 
+#[cfg(target_arch = "wasm32")]
 fn volume(set: Res<Settings>) {
-    if !set.is_changed() { return; }
-    #[cfg(target_arch = "wasm32")]
-    web::set_volume(set.volume);
+    if set.is_changed() { web::set_volume(set.volume); }
 }
 
-fn play(mut ev: MessageReader<Sfx>, shell: Res<Shell>, set: Res<Settings>, view: Res<View>, time: Res<Time<Real>>, mut t: ResMut<Table>) {
-    if shell.menu || set.muted { ev.clear(); return; }
+fn play(mut ev: MessageReader<Sfx>, screen: Res<State<Screen>>, set: Res<Settings>, view: Res<View>, time: Res<Time<Real>>, mut t: ResMut<Table>) {
+    if *screen.get() == Screen::Title || set.muted { ev.clear(); return; }
     let now = time.elapsed_secs_f64();
     for e in ev.read() {
         let Some(snd) = t.sounds.get(e.name.as_str()).copied() else { continue; };
@@ -253,7 +256,6 @@ mod web {
             Ok(())
         }
 
-        #[allow(clippy::too_many_arguments)]
         pub fn tone(&self, at: f64, f: f32, f2: Option<f32>, d: f32, w: Wave, v: f32, r: Option<Route>) {
             let _ = (|| -> Result<(), wasm_bindgen::JsValue> {
                 let t = self.ctx.current_time() + at; let d = d as f64;
@@ -268,7 +270,6 @@ mod web {
             })();
         }
 
-        #[allow(clippy::too_many_arguments)]
         pub fn noise(&self, at: f64, d: f32, v: f32, fq: f32, fq2: Option<f32>, kind: Filter, q: f32, pitch: f32, r: Option<Route>) {
             let _ = (|| -> Result<(), wasm_bindgen::JsValue> {
                 let t = self.ctx.current_time() + at; let d = d as f64;

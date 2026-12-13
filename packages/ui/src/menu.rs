@@ -7,14 +7,14 @@
 //! - **Settings** edit [`bba_web::Settings`] and the bba-input [`Keymap`]:
 //!   Display (fullscreen, field of view, shadows, bloom, FPS readout, camera motion), Audio (volume, sound on/off),
 //!   Controls (mouse sensitivity, invert Y, and every control, two bindings each: click one, press the new key).
-//! - Any button with id `pm_settings` opens the settings directly (put one on your title screen).
-//! - While it's open a single-player world stops ([`Time<Virtual>`] pauses), and so it does while the game waits for
-//!   the mouse; a co-op world ([`Shell::online`]) keeps running. [`Shell::paused`] says it's open.
+//! - A button with id [`OPEN_SETTINGS`] anywhere opens the settings directly (put one on your title screen).
+//! - Opening it over play moves [`Screen`] to `Paused`: a single-player world stops ([`Time<Virtual>`] pauses), and
+//!   so it does while the game waits for the mouse; a co-op world ([`Shell::online`]) keeps running.
 //! - Tests: `pause 1` / `pause 0`, then `press pm_…` / `slide pm_set_volume 0.5`.
-use crate::widgets::{Btn, BtnLook, Clicked, Modal, Scroll, Slid, Slider};
+use crate::widgets::{Btn, BtnLook, Clicked, Modal, Scroll, Slid, Slider, UiTest};
 use crate::{Face, Theme};
 use bba_input::{Keymap, Rebinding, SLOTS, input_name};
-use bba_web::{Settings, Shell, UiCmd};
+use bba_web::{Level, Screen, Settings, Shell, Switch};
 use bevy::prelude::*;
 
 /// the game's part of the pause menu
@@ -27,14 +27,26 @@ pub struct PauseMenu {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Quit;
 
+/// a button with this id opens the settings, wherever it is
+pub const OPEN_SETTINGS: &str = "pm_settings";
+const RESUME: &str = "pm_resume";
+const QUIT: &str = "pm_quit";
+const BACK: &str = "pm_back";
+const FULLSCREEN: &str = "pm_fullscreen";
+const SOUND: &str = "pm_sound";
+const RESET_KEYS: &str = "pm_reset_keys";
+fn switch_id(s: Switch) -> String { format!("pm_set_{}", s.name()) }
+fn level_id(l: Level) -> String { format!("pm_set_{}", l.name()) }
+fn key_id(control: &str, slot: usize) -> String { format!("pm_key_{control}_{slot}") }
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Screen { #[default] Closed, Pause, Settings { from_pause: bool } }
+enum Page { #[default] Closed, Pause, Settings { from_pause: bool } }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Tab { #[default] Display, Audio, Controls }
 const TABS: [(Tab, &str, &str); 3] = [(Tab::Display, "pm_tab_display", "Display"), (Tab::Audio, "pm_tab_audio", "Audio"), (Tab::Controls, "pm_tab_controls", "Controls")];
 
 #[derive(Resource, Default)]
-struct MenuSt { screen: Screen, tab: Tab, opened_at: f32, was_locked: bool }
+struct MenuSt { page: Page, tab: Tab, opened_at: f32, was_locked: bool }
 
 #[derive(Component)]
 struct Root;
@@ -46,15 +58,17 @@ struct SettingsCard;
 struct TabBody(Tab);
 #[derive(Component)]
 struct OnlineNote;
-/// an on/off button for a boolean setting
-#[derive(Component)]
-struct Toggle(&'static str);
+/// an on/off button
+#[derive(Component, Clone, Copy)]
+enum Toggle { Setting(Switch), Sound, Fullscreen }
 /// the value shown next to a slider
 #[derive(Component)]
-struct SliderVal(&'static str);
+struct SliderVal(Level);
 /// a key binding button: (control, slot)
 #[derive(Component)]
 struct KeyBtn(&'static str, usize);
+#[derive(Component)]
+struct ControlsList;
 
 pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
@@ -70,13 +84,13 @@ fn row(p: &mut ChildSpawnerCommands, th: &Theme, label: &str, f: impl FnOnce(&mu
     p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: Val::Px(12.0), min_height: Val::Px(38.0), ..default() })
         .with_children(|p| { p.spawn(th.text(label, Face::Body, 15.0, th.c.text)); p.spawn(Node { align_items: AlignItems::Center, column_gap: Val::Px(10.0), ..default() }).with_children(f); });
 }
-fn toggle(p: &mut ChildSpawnerCommands, th: &Theme, label: &str, name: &'static str) {
-    row(p, th, label, |p| { p.spawn((th.button(&format!("pm_set_{name}"), "On", BtnLook::Solid), Toggle(name))).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(64.0)); });
+fn toggle(p: &mut ChildSpawnerCommands, th: &Theme, label: &str, id: &str, t: Toggle) {
+    row(p, th, label, |p| { p.spawn((th.button(id, "On", BtnLook::Solid), t)).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(64.0)); });
 }
-fn slider(p: &mut ChildSpawnerCommands, th: &Theme, label: &str, name: &'static str, v: f32, min: f32, max: f32, step: f32) {
+fn slider(p: &mut ChildSpawnerCommands, th: &Theme, label: &str, l: Level, set: &Settings, shown: (f32, f32), step: f32) {
     row(p, th, label, |p| {
-        p.spawn(th.slider(&format!("pm_set_{name}"), v, min, max, step, 180.0));
-        p.spawn((th.text("", Face::Bold, 14.0, th.c.sub), SliderVal(name), Node { min_width: Val::Px(48.0), ..default() }));
+        p.spawn(th.slider(&level_id(l), set.level(l), shown.0, shown.1, step, 180.0));
+        p.spawn((th.text("", Face::Bold, 14.0, th.c.sub), SliderVal(l), Node { min_width: Val::Px(48.0), ..default() }));
     });
 }
 fn card(th: &Theme) -> impl Bundle {
@@ -90,128 +104,121 @@ fn build_menu(mut cmd: Commands, th: Res<Theme>, cfg: Res<PauseMenu>, set: Res<S
     cmd.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, display: Display::None, ..default() },
         BackgroundColor(Color::srgba(0.03, 0.02, 0.01, 0.62)), GlobalZIndex(90), Root, Modal, Name::new("pause menu")))
         .with_children(|p| {
-            // the pause card
             p.spawn((card(&th), PauseCard)).with_children(|p| {
                 p.spawn((th.text("Paused", Face::Display, 54.0, c.gold), TextShadow { offset: Vec2::new(0.0, 4.0), color: c.wood_dark }));
                 p.spawn((th.text("Co-op keeps running while you're in here.", Face::Body, 13.0, c.sub), OnlineNote));
                 p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), margin: UiRect::top(Val::Px(6.0)), min_width: Val::Px(240.0), ..default() }).with_children(|p| {
-                    p.spawn(th.button("pm_resume", "Resume", BtnLook::Solid));
-                    p.spawn(th.button("pm_settings", "Settings", BtnLook::Ghost));
-                    if let Some(q) = &cfg.quit { p.spawn(th.button("pm_quit", q, BtnLook::Ghost)); }
+                    p.spawn(th.button(RESUME, "Resume", BtnLook::Solid));
+                    p.spawn(th.button(OPEN_SETTINGS, "Settings", BtnLook::Ghost));
+                    if let Some(q) = &cfg.quit { p.spawn(th.button(QUIT, q, BtnLook::Ghost)); }
                 });
                 p.spawn((th.rich("<kbd>Esc</kbd>resume", Face::Body, 13.0, c.sub), Node { margin: UiRect::top(Val::Px(4.0)), ..default() }));
             });
-            // the settings card
             p.spawn((card(&th), SettingsCard)).with_children(|p| {
                 p.spawn(th.text("Settings", Face::Display, 40.0, c.gold));
                 p.spawn(Node { column_gap: Val::Px(8.0), ..default() }).with_children(|p| { for (_, id, label) in TABS { p.spawn(th.button(id, label, BtnLook::Ghost)); } });
                 let body = |t: Tab| (Node { width: Val::Percent(100.0), max_height: Val::Vh(55.0), flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(),
                     padding: UiRect::axes(Val::Px(6.0), Val::Px(4.0)), ..default() }, ScrollPosition::default(), Scroll, TabBody(t));
                 p.spawn(body(Tab::Display)).with_children(|p| {
-                    row(p, &th, "Fullscreen", |p| { p.spawn((th.button("pm_fullscreen", "Off", BtnLook::Ghost), Toggle("fullscreen"))).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(64.0)); });
-                    slider(p, &th, "Field of view", "fov", set.fov, 50.0, 110.0, 1.0);
-                    toggle(p, &th, "Shadows", "shadows");
-                    toggle(p, &th, "Bloom (glow)", "bloom");
-                    toggle(p, &th, "Show FPS", "show_fps");
-                    toggle(p, &th, "Camera bob and shake", "motion");
+                    toggle(p, &th, "Fullscreen", FULLSCREEN, Toggle::Fullscreen);
+                    slider(p, &th, "Field of view", Level::Fov, &set, Level::Fov.range(), 1.0);
+                    for (label, s) in [("Shadows", Switch::Shadows), ("Bloom (glow)", Switch::Bloom), ("Show FPS", Switch::ShowFps), ("Camera bob and shake", Switch::Motion)] {
+                        toggle(p, &th, label, &switch_id(s), Toggle::Setting(s));
+                    }
                 });
                 p.spawn(body(Tab::Audio)).with_children(|p| {
-                    slider(p, &th, "Volume", "volume", set.volume, 0.0, 1.0, 0.05);
-                    toggle(p, &th, "Sound", "sound");
+                    slider(p, &th, "Volume", Level::Volume, &set, Level::Volume.range(), 0.05);
+                    toggle(p, &th, "Sound", SOUND, Toggle::Sound);
                 });
                 p.spawn(body(Tab::Controls)).with_children(|p| {
-                    slider(p, &th, "Mouse sensitivity", "sens", set.sens, 0.2, 3.0, 0.05);
-                    toggle(p, &th, "Invert mouse Y", "invert_y");
+                    // the slider spans the useful part of the range
+                    slider(p, &th, "Mouse sensitivity", Level::Sens, &set, (0.2, 3.0), 0.05);
+                    toggle(p, &th, "Invert mouse Y", &switch_id(Switch::InvertY), Toggle::Setting(Switch::InvertY));
                     p.spawn((th.rich("Click a binding, then press the new key or mouse button. <kbd>Esc</kbd>cancels, <kbd>Backspace</kbd>clears. Esc always opens this menu.", Face::Body, 13.0, c.sub),
                         Node { margin: UiRect::vertical(Val::Px(8.0)), ..default() }));
                     // one row per control, filled in once every plugin has added its controls
                     p.spawn((Node { flex_direction: FlexDirection::Column, width: Val::Percent(100.0), ..default() }, ControlsList));
-                    p.spawn((Node { justify_content: JustifyContent::Center, margin: UiRect::top(Val::Px(10.0)), ..default() }, children![th.button("pm_reset_keys", "Reset keys", BtnLook::Ghost)]));
+                    p.spawn((Node { justify_content: JustifyContent::Center, margin: UiRect::top(Val::Px(10.0)), ..default() }, children![th.button(RESET_KEYS, "Reset keys", BtnLook::Ghost)]));
                 });
-                p.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, children![th.button("pm_back", "Back", BtnLook::Solid)]));
+                p.spawn((Node { margin: UiRect::top(Val::Px(6.0)), ..default() }, children![th.button(BACK, "Back", BtnLook::Solid)]));
             });
         });
 }
 
-#[derive(Component)]
-struct ControlsList;
-
-/// one row per control (built once, after startup, so every package's controls are in)
 fn controls_list(mut cmd: Commands, th: Res<Theme>, keys: Option<Res<Keymap>>, list: Query<Entity, (With<ControlsList>, Without<Children>)>) {
     let (Some(keys), Ok(e)) = (keys, list.single()) else { return; };
     cmd.entity(e).with_children(|p| {
         for (c, _) in keys.controls() {
             row(p, &th, c.label, |p| {
                 for s in 0..SLOTS {
-                    p.spawn((th.button(&format!("pm_key_{}_{s}", c.id), "", BtnLook::Ghost), KeyBtn(c.id, s))).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(92.0));
+                    p.spawn((th.button(&key_id(c.id, s), "", BtnLook::Ghost), KeyBtn(c.id, s))).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(92.0));
                 }
             });
         }
     });
 }
 
-fn open(st: &mut MenuSt, screen: Screen, now: f32) {
-    if st.screen == Screen::Closed && screen == Screen::Pause { bba_web::capture(false); }
-    st.screen = screen; st.opened_at = now;
+/// moving between pages; Closed <-> Pause also moves the game between Play and Paused
+fn go(st: &mut MenuSt, page: Page, now: f32, next: &mut NextState<Screen>) {
+    match (st.page, page) {
+        (Page::Closed, Page::Pause) => { bba_web::capture(false); next.set(Screen::Paused); }
+        (Page::Pause | Page::Settings { from_pause: true }, Page::Closed) => { bba_web::capture(true); next.set(Screen::Play); }
+        _ => {}
+    }
+    st.page = page; st.opened_at = now;
 }
-fn resume(st: &mut MenuSt) { st.screen = Screen::Closed; bba_web::capture(true); }
-fn back(st: &mut MenuSt) {
-    match st.screen { Screen::Settings { from_pause: true } => st.screen = Screen::Pause, Screen::Settings { from_pause: false } => st.screen = Screen::Closed, Screen::Pause => resume(st), Screen::Closed => {} }
+fn back(st: &mut MenuSt, now: f32, next: &mut NextState<Screen>) {
+    let to = match st.page { Page::Settings { from_pause: true } => Page::Pause, _ => Page::Closed };
+    go(st, to, now, next);
 }
 
-fn open_close(keys: Res<ButtonInput<KeyCode>>, time: Res<Time<Real>>, mut shell: ResMut<Shell>, mut st: ResMut<MenuSt>, mut cmds: MessageReader<UiCmd>, rb: Option<Res<Rebinding>>) {
+fn open_close(keys: Res<ButtonInput<KeyCode>>, time: Res<Time<Real>>, shell: Res<Shell>, screen: Res<State<Screen>>, mut next: ResMut<NextState<Screen>>,
+    mut st: ResMut<MenuSt>, mut cmds: MessageReader<UiTest>, rb: Option<Res<Rebinding>>) {
     let now = time.elapsed_secs();
     let lost = st.was_locked && !shell.locked;
     st.was_locked = shell.locked;
-    let playing = !shell.menu;
-    if lost && playing && shell.want_capture && st.screen == Screen::Closed { open(&mut st, Screen::Pause, now); }
+    let playing = *screen.get() == Screen::Play;
+    if lost && playing && shell.want_capture && st.page == Page::Closed { go(&mut st, Page::Pause, now, &mut next); }
     let rebinding = rb.is_some_and(|r| r.0.is_some());
     // the Esc that released the mouse can arrive a frame later in some browsers: don't let it close the menu again
     if keys.just_pressed(KeyCode::Escape) && !shell.typing && !shell.locked && !rebinding && now - st.opened_at > 0.3 {
-        if st.screen == Screen::Closed { if playing { open(&mut st, Screen::Pause, now); } } else { back(&mut st); }
+        if st.page == Page::Closed { if playing { go(&mut st, Page::Pause, now, &mut next); } } else { back(&mut st, now, &mut next); }
     }
     for c in cmds.read() {
-        if c.cmd != "pause" { continue; }
-        if c.arg == "1" && playing && st.screen == Screen::Closed { open(&mut st, Screen::Pause, now); }
-        if c.arg == "0" && st.screen != Screen::Closed { resume(&mut st); }
+        match *c {
+            UiTest::Pause(true) if playing && st.page == Page::Closed => go(&mut st, Page::Pause, now, &mut next),
+            UiTest::Pause(false) if st.page != Page::Closed => go(&mut st, Page::Closed, now, &mut next),
+            _ => {}
+        }
     }
-    let paused = st.screen != Screen::Closed;
-    if shell.paused != paused { shell.paused = paused; }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn clicks(mut ev: MessageReader<Clicked>, time: Res<Time<Real>>, mut st: ResMut<MenuSt>, mut set: ResMut<Settings>, keys: Option<ResMut<Keymap>>, rb: Option<ResMut<Rebinding>>,
-    btns: Query<&KeyBtn>, mut quit: MessageWriter<Quit>) {
-    let (mut keys, mut rb) = (keys, rb);
+fn clicks(mut ev: MessageReader<Clicked>, time: Res<Time<Real>>, mut st: ResMut<MenuSt>, mut next: ResMut<NextState<Screen>>, mut set: ResMut<Settings>,
+    keys: Option<ResMut<Keymap>>, rb: Option<ResMut<Rebinding>>, btns: Query<&KeyBtn>, mut quit: MessageWriter<Quit>) {
+    let (mut keys, mut rb, now) = (keys, rb, time.elapsed_secs());
     for c in ev.read() {
         let id = c.0.as_str();
         match id {
-            "pm_resume" => resume(&mut st),
-            "pm_settings" => { let from_pause = st.screen == Screen::Pause; open(&mut st, Screen::Settings { from_pause }, time.elapsed_secs()); }
-            "pm_quit" => { quit.write(Quit); }
-            "pm_back" => back(&mut st),
-            "pm_fullscreen" => bba_web::fullscreen(!bba_web::is_fullscreen()),
-            "pm_reset_keys" => if let Some(k) = keys.as_mut() { k.reset(); },
-            "pm_set_sound" => set.muted = !set.muted,
+            RESUME => go(&mut st, Page::Closed, now, &mut next),
+            OPEN_SETTINGS => { let from_pause = st.page == Page::Pause; go(&mut st, Page::Settings { from_pause }, now, &mut next); }
+            QUIT => { quit.write(Quit); }
+            BACK => back(&mut st, now, &mut next),
+            FULLSCREEN => bba_web::fullscreen(!bba_web::is_fullscreen()),
+            RESET_KEYS => if let Some(k) = keys.as_mut() { k.reset(); },
+            SOUND => set.muted = !set.muted,
             _ => {
                 if let Some(t) = TABS.iter().find(|t| t.1 == id) { st.tab = t.0; }
-                else if let Some(name) = id.strip_prefix("pm_set_") {
-                    let cur = match name { "shadows" => set.shadows, "bloom" => set.bloom, "show_fps" => set.show_fps, "motion" => set.motion, "invert_y" => set.invert_y, _ => continue };
-                    set.set(name, if cur { "0" } else { "1" });
-                }
-                else if id.starts_with("pm_key_") && let Some(k) = btns.iter().find(|k| format!("pm_key_{}_{}", k.0, k.1) == id) && let Some(r) = rb.as_mut() {
-                    r.0 = Some((k.0, k.1));
-                }
+                else if let Some(s) = Switch::ALL.into_iter().find(|s| switch_id(*s) == id) { let on = set.switch(s); set.set_switch(s, !on); }
+                else if let Some(k) = btns.iter().find(|k| key_id(k.0, k.1) == id) && let Some(r) = rb.as_mut() { r.0 = Some((k.0, k.1)); }
             }
         }
     }
 }
 
 fn slid(mut ev: MessageReader<Slid>, mut set: ResMut<Settings>) {
-    for s in ev.read() { if let Some(name) = s.0.strip_prefix("pm_set_") { set.set(name, &s.1.to_string()); } }
+    for s in ev.read() { if let Some(l) = Level::ALL.into_iter().find(|l| level_id(*l) == s.0) { set.set_level(l, s.1); } }
 }
 
-#[allow(clippy::type_complexity)]
 fn show(st: Res<MenuSt>, shell: Res<Shell>, mut root: Query<&mut Node, With<Root>>, mut pause: Query<&mut Node, (With<PauseCard>, Without<Root>)>,
     mut sets: Query<&mut Node, (With<SettingsCard>, Without<Root>, Without<PauseCard>)>,
     mut bodies: Query<(&TabBody, &mut Node), (Without<Root>, Without<PauseCard>, Without<SettingsCard>)>,
@@ -219,9 +226,9 @@ fn show(st: Res<MenuSt>, shell: Res<Shell>, mut root: Query<&mut Node, With<Root
     if !st.is_changed() && !shell.is_changed() { return; }
     let d = |on: bool| if on { Display::Flex } else { Display::None };
     let set_d = |n: &mut Node, on: bool| { if n.display != d(on) { n.display = d(on); } };
-    if let Ok(mut n) = root.single_mut() { set_d(&mut n, st.screen != Screen::Closed); }
-    if let Ok(mut n) = pause.single_mut() { set_d(&mut n, st.screen == Screen::Pause); }
-    if let Ok(mut n) = sets.single_mut() { set_d(&mut n, matches!(st.screen, Screen::Settings { .. })); }
+    if let Ok(mut n) = root.single_mut() { set_d(&mut n, st.page != Page::Closed); }
+    if let Ok(mut n) = pause.single_mut() { set_d(&mut n, st.page == Page::Pause); }
+    if let Ok(mut n) = sets.single_mut() { set_d(&mut n, matches!(st.page, Page::Settings { .. })); }
     if let Ok(mut n) = note.single_mut() { set_d(&mut n, shell.online); }
     for (b, mut n) in &mut bodies { set_d(&mut n, b.0 == st.tab); }
     for mut b in &mut tabs {
@@ -230,26 +237,26 @@ fn show(st: Res<MenuSt>, shell: Res<Shell>, mut root: Query<&mut Node, With<Root
 }
 
 /// toggles, slider values and labels follow the settings (whoever changed them)
-#[allow(clippy::type_complexity)]
 fn sync(set: Res<Settings>, st: Res<MenuSt>, mut toggles: Query<(&Toggle, &mut Btn, &Children)>, mut sliders: Query<&mut Slider>,
     mut vals: Query<(&SliderVal, &mut Text)>, mut texts: Query<&mut Text, Without<SliderVal>>, mut fs_t: Local<f32>, time: Res<Time<Real>>) {
     // the browser can leave fullscreen by itself: look again now and then while the menu is open
-    let fs_check = st.screen != Screen::Closed && time.elapsed_secs() - *fs_t > 0.5;
+    let fs_check = st.page != Page::Closed && time.elapsed_secs() - *fs_t > 0.5;
     if fs_check { *fs_t = time.elapsed_secs(); }
     if !set.is_changed() && !fs_check { return; }
     for (t, mut b, kids) in &mut toggles {
-        let on = match t.0 { "shadows" => set.shadows, "bloom" => set.bloom, "show_fps" => set.show_fps, "motion" => set.motion, "invert_y" => set.invert_y, "sound" => !set.muted, "fullscreen" => bba_web::is_fullscreen(), _ => false };
+        let on = match *t { Toggle::Setting(s) => set.switch(s), Toggle::Sound => !set.muted, Toggle::Fullscreen => bba_web::is_fullscreen() };
         let look = if on { BtnLook::Solid } else { BtnLook::Ghost };
         if b.look != look { b.look = look; }
         for k in kids.iter() { if let Ok(mut tx) = texts.get_mut(k) { let s = if on { "On" } else { "Off" }; if tx.0 != s { tx.0 = s.into(); } } }
     }
     if !set.is_changed() { return; }
     for mut s in &mut sliders {
-        let v = match s.id.as_str() { "pm_set_fov" => set.fov, "pm_set_volume" => set.volume, "pm_set_sens" => set.sens, _ => continue };
+        let Some(l) = Level::ALL.into_iter().find(|l| level_id(*l) == s.id) else { continue; };
+        let v = set.level(l);
         if (s.value - v).abs() > 1e-4 { s.value = v; }
     }
     for (v, mut t) in &mut vals {
-        let s = match v.0 { "fov" => format!("{:.0}°", set.fov), "volume" => format!("{:.0}%", set.volume * 100.0), "sens" => format!("{:.2}x", set.sens), _ => String::new() };
+        let s = match v.0 { Level::Fov => format!("{:.0}°", set.fov), Level::Volume => format!("{:.0}%", set.volume * 100.0), Level::Sens => format!("{:.2}x", set.sens) };
         if t.0 != s { t.0 = s; }
     }
 }
@@ -268,8 +275,8 @@ fn key_rows(keys: Option<Res<Keymap>>, rb: Option<Res<Rebinding>>, mut q: Query<
     }
 }
 
-/// a single-player world stops while the menu is open or the game waits for the mouse
-fn freeze(shell: Res<Shell>, mut time: ResMut<Time<Virtual>>) {
-    let stop = !shell.online && !shell.menu && (shell.paused || (shell.want_capture && !shell.locked));
+/// a single-player world stops while paused or while the game waits for the mouse
+fn freeze(shell: Res<Shell>, screen: Res<State<Screen>>, mut time: ResMut<Time<Virtual>>) {
+    let stop = !shell.online && match screen.get() { Screen::Title => false, Screen::Paused => true, Screen::Play => shell.want_capture && !shell.locked };
     if time.is_paused() != stop { if stop { time.pause(); } else { time.unpause(); } }
 }

@@ -20,11 +20,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.dirname(fileURLToPath(import.meta.url));
 export const DIST = path.join(ROOT, 'dist');
+
+/**
+ * dist/ is a git worktree with the `main` branch checked out: the build writes straight into main's working tree
+ * (and source/.gitignore ignores dist/), so publishing is a commit there. Made on first use: from the local main,
+ * else origin/main, else a new empty main.
+ */
+export function prepareDist() {
+  if (fs.existsSync(path.join(DIST, '.git'))) return;
+  const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const has = ref => { try { git(['rev-parse', '--verify', '--quiet', ref]); return true; } catch { return false; } };
+  // an old plain dist/ folder is only build output: it is rebuilt
+  fs.rmSync(DIST, { recursive: true, force: true });
+  git(['worktree', 'prune']);
+  if (has('refs/heads/main')) git(['worktree', 'add', DIST, 'main']);
+  else if (has('refs/remotes/origin/main')) git(['worktree', 'add', '--track', '-b', 'main', DIST, 'origin/main']);
+  else git(['worktree', 'add', '--orphan', '-b', 'main', DIST]);
+  console.log('dist/ is now a checkout of the main branch');
+}
+
+/** empty dist/ for a full build, keeping its git link */
+function clearDist() { for (const e of fs.readdirSync(DIST)) if (e !== '.git') fs.rmSync(path.join(DIST, e), { recursive: true, force: true }); }
 const j = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 
 export function games(filter = []) {
@@ -78,14 +99,19 @@ export function buildStatic(list) {
 }
 
 /** one game, one renderer: cargo -> wasm-bindgen -> (gzip) */
-export async function buildWasm(g, renderer, { profile = 'fast', dev = false } = {}) {
+/** our own crates: the ones with a `[profile.fast.package.*]` entry in Cargo.toml */
+const OWN = [...fs.readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8').matchAll(/\[profile\.fast\.package\.([\w-]+)\]/g)].map(m => m[1]);
+
+/** one game, one renderer: cargo -> wasm-bindgen -> (gzip). `checks`: keep our debug assertions (off for publishing) */
+export async function buildWasm(g, renderer, { profile = 'fast', dev = false, checks = true } = {}) {
   const t0 = Date.now();
-  const ok = await run('cargo', ['build', '--profile', profile, '--target', 'wasm32-unknown-unknown', '-p', g.crate, '--features', renderer, '--quiet'],
+  const off = profile === 'fast' && !checks ? OWN.flatMap(c => ['--config', `profile.fast.package.${c}.debug-assertions=false`]) : [];
+  const ok = await run('cargo', ['build', '--profile', profile, '--target', 'wasm32-unknown-unknown', '-p', g.crate, '--features', renderer, '--quiet', ...off],
     { env: { CARGO_TARGET_DIR: path.join(ROOT, 'target', renderer) } });
   if (!ok) return false;
   const t1 = Date.now();
   const wasm = path.join(ROOT, 'target', renderer, 'wasm32-unknown-unknown', profile, `${g.crate}.wasm`);
-  const cache = path.join(ROOT, 'target', renderer, 'bba-out', `${g.slug}-${profile}${dev ? '-dev' : ''}`);
+  const cache = path.join(ROOT, 'target', renderer, 'bba-out', `${g.slug}-${profile}${dev ? '-dev' : ''}${off.length ? '-ship' : ''}`);
   const stampFile = path.join(cache, '.stamp');
   const st = fs.statSync(wasm), stamp = `${st.size}:${st.mtimeMs}`;
   const raw = path.join(cache, `${g.crate}_bg.wasm`);
@@ -114,19 +140,20 @@ export async function buildWasm(g, renderer, { profile = 'fast', dev = false } =
   return true;
 }
 
-export async function build({ filter = [], only = null, release = false, dev = false, staticOnly = false } = {}) {
+export async function build({ filter = [], only = null, release = false, dev = false, staticOnly = false, checks = true } = {}) {
   const t0 = Date.now();
   const list = games(filter);
-  if (!filter.length && !only) fs.rmSync(DIST, { recursive: true, force: true });
+  prepareDist();
+  if (!filter.length && !only && !staticOnly) clearDist();
   buildStatic(list);
   if (staticOnly) return true;
   const profile = release ? 'release' : 'fast';
   let ok = true;
   for (const g of list) {
     const rs = (g.renderers || ['webgpu', 'webgl2']).filter(r => !only || r === only);
-    console.log(`${g.title || g.slug}: ${rs.join(' + ')} (${profile}${dev ? ', dev' : ''})`);
+    console.log(`${g.title || g.slug}: ${rs.join(' + ')} (${profile}${dev ? ', dev' : ''}${checks ? '' : ', no checks'})`);
     // the renderers build in parallel (separate target dirs, so no cargo lock contention)
-    const res = await Promise.all(rs.map(r => buildWasm(g, r, { profile, dev })));
+    const res = await Promise.all(rs.map(r => buildWasm(g, r, { profile, dev, checks })));
     ok = ok && res.every(Boolean);
   }
   console.log(ok ? `built dist/ in ${((Date.now() - t0) / 1000).toFixed(1)}s` : 'build FAILED');

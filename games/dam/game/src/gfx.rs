@@ -20,7 +20,6 @@ impl Plugin for GfxPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn on_load(mut ev: MessageReader<LoadLevel>, mut cmd: Commands, mut meshes: ResMut<Assets<Mesh>>, mut images: ResMut<Assets<Image>>,
     mut water: ResMut<Assets<WaterMat>>, mut grass: ResMut<Assets<GrassMat>>, mut sky: ResMut<Assets<SkyMat>>, mut st: ResMut<GfxSt>) {
     if ev.read().count() == 0 { return; }

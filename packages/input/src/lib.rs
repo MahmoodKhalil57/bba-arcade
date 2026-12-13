@@ -2,14 +2,15 @@
 //! them (bba-ui's settings menu does) and every key hint in the UI follows (`<kbd>@jump</kbd>` in bba-ui markup).
 //!
 //! ```ignore
-//! const CONTROLS: &[Control] = &[
-//!     Control::new("jump", "Jump", &[key(KeyCode::Space)]),
-//!     Control::new("throw", "Throw", &[mouse(MouseButton::Right), key(KeyCode::KeyQ)]),
-//! ];
+//! pub const JUMP: Control = Control::new("jump", "Jump", &[key(KeyCode::Space)]);
+//! pub const THROW: Control = Control::new("throw", "Throw", &[mouse(MouseButton::Right), key(KeyCode::KeyQ)]);
+//! const CONTROLS: &[Control] = &[JUMP, THROW];
 //! // bba-app adds InputPlugin with the game's list; packages add their own with `app.add_controls(...)`
-//! fn jump(c: Controls, ...) { if c.just_pressed("jump") { ... } }
+//! fn jump(c: Controls, ...) { if c.just_pressed(JUMP) { ... } }
 //! ```
 //!
+//! - Controls are constants, so a misspelt control is a compile error. Markup names them by id (`<kbd>@jump</kbd>`);
+//!   an id no control has fails a debug assertion.
 //! - Each control has up to [`SLOTS`] bindings (keyboard keys or mouse buttons); its defaults are its first ones.
 //! - [`Keymap`] holds the current bindings and saves them between visits (per game). [`Keymap::name`] gives the
 //!   short names to show ("E", "RMB/Q").
@@ -44,10 +45,17 @@ struct Entry { c: Control, now: [Option<Input>; SLOTS] }
 pub struct Keymap { list: Vec<Entry>, save_key: Option<String> }
 impl Keymap {
     fn add(&mut self, cs: &[Control]) {
-        for c in cs { if !self.list.iter().any(|e| e.c.id == c.id) { self.list.push(Entry { c: *c, now: c.defaults() }); } }
+        for c in cs {
+            debug_assert!(!c.id.contains(char::is_whitespace) && !c.id.contains('@'), "bba-input: a control id can't have spaces or @: {:?}", c.id);
+            match self.list.iter().find(|e| e.c.id == c.id) {
+                Some(e) => debug_assert!(e.c.label == c.label, "bba-input: two different controls named {:?}", c.id),
+                None => self.list.push(Entry { c: *c, now: c.defaults() }),
+            }
+        }
     }
     fn entry(&self, id: &str) -> Option<&Entry> {
         let e = self.list.iter().find(|e| e.c.id == id);
+        debug_assert!(e.is_some() || self.list.is_empty(), "bba-input: no control named {id:?}");
         if e.is_none() { warn_once!("bba-input: no control named {id:?}"); }
         e
     }
@@ -84,7 +92,7 @@ impl Keymap {
 #[derive(Resource, Default)]
 pub struct Rebinding(pub Option<(&'static str, usize)>);
 
-/// read controls in a system: `c.pressed("forward")`, `c.just_pressed("jump")`, `c.just_released("throw")`
+/// read controls in a system: `c.pressed(FORWARD)`, `c.just_pressed(JUMP)`, `c.just_released(THROW)`
 #[derive(SystemParam)]
 pub struct Controls<'w> {
     pub map: Res<'w, Keymap>,
@@ -94,13 +102,13 @@ pub struct Controls<'w> {
     rebind: Res<'w, Rebinding>,
 }
 impl Controls<'_> {
-    fn any(&self, id: &str, k: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool, m: impl Fn(&ButtonInput<MouseButton>, MouseButton) -> bool) -> bool {
+    fn any(&self, c: Control, k: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool, m: impl Fn(&ButtonInput<MouseButton>, MouseButton) -> bool) -> bool {
         if self.shell.typing || self.rebind.0.is_some() { return false; }
-        self.map.bound(id).into_iter().flatten().any(|i| match i { Input::Key(c) => k(&self.keys, c), Input::Mouse(b) => m(&self.mouse, b) })
+        self.map.bound(c.id).into_iter().flatten().any(|i| match i { Input::Key(c) => k(&self.keys, c), Input::Mouse(b) => m(&self.mouse, b) })
     }
-    pub fn pressed(&self, id: &str) -> bool { self.any(id, |k, c| k.pressed(c), |m, b| m.pressed(b)) }
-    pub fn just_pressed(&self, id: &str) -> bool { self.any(id, |k, c| k.just_pressed(c), |m, b| m.just_pressed(b)) }
-    pub fn just_released(&self, id: &str) -> bool { self.any(id, |k, c| k.just_released(c), |m, b| m.just_released(b)) }
+    pub fn pressed(&self, c: Control) -> bool { self.any(c, |k, c| k.pressed(c), |m, b| m.pressed(b)) }
+    pub fn just_pressed(&self, c: Control) -> bool { self.any(c, |k, c| k.just_pressed(c), |m, b| m.just_pressed(b)) }
+    pub fn just_released(&self, c: Control) -> bool { self.any(c, |k, c| k.just_released(c), |m, b| m.just_released(b)) }
 }
 
 /// add controls from a package (bba-synth's "mute"); the game's own come through [`InputPlugin`]

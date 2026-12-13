@@ -11,3 +11,6 @@ bevy = { workspace = true, features = ["bevy_pbr", "bevy_render", "bevy_light"] 
 bba-core.workspace = true
 bba-lowpoly = { workspace = true, default-features = false }
 bba-web.workspace = true
+
+[lints]
+workspace = true

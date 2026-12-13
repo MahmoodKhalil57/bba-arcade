@@ -54,7 +54,6 @@ fn edge(color: Color, k: f32, from: f32) -> BackgroundGradient {
         vec![ColorStop::percent(color.with_alpha(0.0), from), ColorStop::percent(color.with_alpha(color.alpha() * k), 100.0)]).into()])
 }
 
-#[allow(clippy::type_complexity)]
 fn update(mut cmd: Commands, time: Res<Time>, mut fx: ResMut<ScreenFx>, mut fade: Query<&mut BackgroundColor, With<FadeNode>>,
     flash: Query<(Entity, &Visibility), With<FlashNode>>, tint: Query<(Entity, &Visibility), (With<TintNode>, Without<FlashNode>)>) {
     let dt = time.delta_secs();
@@ -63,14 +62,14 @@ fn update(mut cmd: Commands, time: Res<Time>, mut fx: ResMut<ScreenFx>, mut fade
     let (f0, t0) = (fx.fade_k, fx.tint_k);
     step(&mut fx.fade_k, fx.fade, 0.6);
     step(&mut fx.tint_k, fx.tint, 0.25);
-    if fx.fade_k != f0 && let Ok(mut bg) = fade.single_mut() { bg.0 = Color::srgba(0.0, 0.0, 0.0, fx.fade_k); }
+    if (fx.fade_k - f0).abs() > f32::EPSILON && let Ok(mut bg) = fade.single_mut() { bg.0 = Color::srgba(0.0, 0.0, 0.0, fx.fade_k); }
     if let Ok((e, vis)) = flash.single() {
         if fx.flash > 0.0 {
             fx.flash = (fx.flash - dt / 0.35).max(0.0);
             cmd.entity(e).insert((edge(fx.flash_color, fx.flash, 35.0), Visibility::Inherited));
         } else if *vis != Visibility::Hidden { cmd.entity(e).insert(Visibility::Hidden); }
     }
-    if let Ok((e, vis)) = tint.single() && (fx.tint_k != t0 || (fx.tint_k > 0.0) != (*vis != Visibility::Hidden)) {
+    if let Ok((e, vis)) = tint.single() && ((fx.tint_k - t0).abs() > f32::EPSILON || (fx.tint_k > 0.0) != (*vis != Visibility::Hidden)) {
         if fx.tint_k > 0.0 { cmd.entity(e).insert((edge(fx.tint_color, fx.tint_k, 30.0), Visibility::Inherited)); }
         else { cmd.entity(e).insert(Visibility::Hidden); }
     }

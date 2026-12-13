@@ -29,7 +29,7 @@ pub const COL_W: f32 = DAM_HALF * 2.0 / NCOL as f32;
 /// quality of twigs the river brings (chewed logs give 1 to 3)
 pub const RIVER_Q: f32 = 0.7;
 
-#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Clone, Copy, Default, Debug, serde::Serialize, serde::Deserialize, PartialEq, Reflect)]
 pub struct Col { pub twigs: f32, pub mud: f32, /// sum of the twigs' quality
     pub q: f32 }
 impl Col {
@@ -46,9 +46,11 @@ impl Col {
     }
 }
 
+#[derive(Reflect)]
 pub struct Decor { pub name: String, pub rating: f32, pub color: u32, pub ent: Option<Entity> }
 
-#[derive(Resource)]
+#[derive(Resource, Reflect)]
+#[reflect(Resource)]
 pub struct Dam {
     pub cols: [Col; NCOL], pub decor: Vec<Decor>, pub dirty: bool, pub best: [f32; 5],
     /// twig bundles placed (for the end screen)
@@ -56,7 +58,7 @@ pub struct Dam {
     /// river twigs the dam can still snag right now (refills over time)
     pub snag: f32,
     /// a saved dam to rebuild on the next level load (columns, decor)
-    pub pending: Option<(Vec<Col>, Vec<(String, f32, u32)>)>,
+    #[reflect(ignore)] pub pending: Option<(Vec<Col>, Vec<(String, f32, u32)>)>,
     ents: [Option<Entity>; NCOL], keys: [(i32, i32); NCOL], sim_t: f32, spill_t: f32,
 }
 impl Default for Dam {
@@ -106,16 +108,16 @@ impl Dam {
     pub fn damage(&mut self, a: f32, x: f32) -> Vec<(Vec3, u32)> {
         let i = Self::col_at(x);
         let mut out = vec![];
-        for (j, k) in [(i as i32, 1.0), (i as i32 - 1, 0.25), (i as i32 + 1, 0.25)] {
-            if j < 0 || j >= NCOL as i32 { continue; }
-            let c = &mut self.cols[j as usize];
+        for (j, k) in [(Some(i), 1.0), (i.checked_sub(1), 0.25), (Some(i + 1), 0.25)] {
+            let Some(j) = j.filter(|j| *j < NCOL) else { continue; };
+            let c = &mut self.cols[j];
             let before = c.twigs + c.mud;
             // strong twigs resist claws
             let hq = c.quality().max(0.7);
             c.take(a * 0.012 * k / hq, a * 0.01 * k);
             let after = c.twigs + c.mud;
             if after < before { self.dirty = true; }
-            if before.floor() > after.floor() { out.push((Vec3::new(Self::col_x(j as usize), BED + c.height(), 0.0), if c.leak() > 0.5 { 0x9a7040 } else { 0x5a4030 })); }
+            if before.floor() > after.floor() { out.push((Vec3::new(Self::col_x(j), BED + c.height(), 0.0), if c.leak() > 0.5 { 0x9a7040 } else { 0x5a4030 })); }
         }
         out
     }
@@ -237,7 +239,6 @@ fn column_model(c: &Col, i: usize) -> Model {
     m
 }
 
-#[allow(clippy::too_many_arguments)]
 fn dam_sync(mut dam: ResMut<Dam>, mut geo: ResMut<Geo>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,
     mut first: Local<bool>) {
     if !dam.dirty { return; }

@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_winit"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_winit", "bevy_render", "bevy_state", "bevy_post_process", "bevy_light"] }
 bevy_rapier3d.workspace = true
 bba-core.workspace = true
 bba-web.workspace = true
@@ -15,3 +15,12 @@ bba-juice.workspace = true
 bba-ui.workspace = true
 bba-synth.workspace = true
 bba-input.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+# desktop dev builds: the Bevy Remote Protocol (inspect and change the running game over HTTP; see the README)
+remote = ["bevy/bevy_remote"]
+
+[lints]
+workspace = true

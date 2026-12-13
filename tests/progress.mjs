@@ -78,7 +78,7 @@ ok(Math.abs(h1 - h0) < 1, 'the tail slam misses what is in front', `${h0.toFixed
 await cmd('hurtall', '99999'); await W(800);
 const fire = async (ms = 80) => { await page.mouse.down({ button: 'left' }); await W(ms); await page.mouse.up({ button: 'left' }); await W(700); };
 const results = {};
-for (const [key, dx, dz, ms] of [['stick', -1.8, 0.5, 80], ['flail', 0, -3.2, 80], ['spear', 0, 2.8, 80], ['sling', 0, 9, 80], ['gun', 0, 9, 80], ['ak', 0, 9, 700], ['bazooka', 0, 10, 80], ['laser', 0, 12, 700]]) {
+for (const [key, dx, dz, ms] of /** @type {[string, number, number, number][]} */ ([['stick', -1.8, 0.5, 80], ['flail', 0, -3.2, 80], ['spear', 0, 2.8, 80], ['sling', 0, 9, 80], ['gun', 0, 9, 80], ['ak', 0, 9, 700], ['bazooka', 0, 10, 80], ['laser', 0, 12, 700]])) {
   await holdNew(key);
   await foeAt(dx, dz, 'coyote');
   s = await state(); const e = live(await st3())[0];

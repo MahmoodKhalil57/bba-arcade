@@ -17,7 +17,6 @@ impl Plugin for AiPlugin {
     fn build(&self, app: &mut App) { app.add_systems(FixedUpdate, ai.after(thing_update).run_if(crate::net::authority)); }
 }
 
-#[allow(clippy::type_complexity)]
 fn ai(time: Res<Time>, geo: Res<Geo>, mut cmd: Commands, mut q: Query<(Entity, &mut Thing, &mut Transform, &mut Velocity, &mut Sleeping, &mut CollisionGroups)>,
     mut bq: Query<(Entity, &mut Beaver)>, mut sq: Query<&mut Squash>) {
     let dt = time.delta_secs();
@@ -42,7 +41,6 @@ fn ai(time: Res<Time>, geo: Res<Geo>, mut cmd: Commands, mut q: Query<(Entity, &
             }
             continue;
         }
-        // the nearest beaver
         let near = players.iter().map(|(pe, pp, sw)| (*pe, *pp, *sw, d2(p, *pp))).min_by(|a, b| a.3.total_cmp(&b.3));
         let (tp_e, tp, tp_swim, to_p) = near.unwrap_or((Entity::PLACEHOLDER, p + Vec3::X * 99.0, false, 99.0));
         let away = Vec3::new(p.x - tp.x, 0.0, p.z - tp.z).normalize_or(Vec3::X);

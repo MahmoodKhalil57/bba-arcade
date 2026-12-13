@@ -1,6 +1,6 @@
 //! DAM's models, built with bba-lowpoly (beaver, trees, fish, critters, loot, enemies, the raft).
 use crate::data::*;
-pub use bba_lowpoly::*;
+pub(crate) use bba_lowpoly::*;
 use bevy::prelude::*;
 use std::f32::consts::PI;
 pub fn beaver(color: u32, belly: u32, tail_c: u32) -> Model {

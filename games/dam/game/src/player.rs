@@ -2,7 +2,7 @@
 //! (grab / throw / tail-slap / gnaw / eat), plus the HUD feed.
 use bba_web::*;
 use bba_web::echo::set_actor;
-use bba_input::{Control, Controls, key, mouse};
+use bba_input::Controls;
 use bba_juice::camfeel::{CamFeel, CamIn};
 use crate::dam::Dam;
 use crate::econ::*;
@@ -18,43 +18,47 @@ use std::f32::consts::PI;
 
 pub const EYE: f32 = 1.12;
 
-/// DAM's controls (rebindable in Settings > Controls; prompts show them as `<kbd>@id</kbd>`)
-pub const CONTROLS: &[Control] = &[
-    Control::new("forward", "Move forward", &[key(KeyCode::KeyW)]),
-    Control::new("back", "Move back", &[key(KeyCode::KeyS)]),
-    Control::new("left", "Move left", &[key(KeyCode::KeyA)]),
-    Control::new("right", "Move right", &[key(KeyCode::KeyD)]),
-    Control::new("jump", "Jump / swim up", &[key(KeyCode::Space)]),
-    Control::new("sprint", "Sprint", &[key(KeyCode::ShiftLeft), key(KeyCode::ShiftRight)]),
-    Control::new("dive", "Dive", &[key(KeyCode::KeyC)]),
-    Control::new("grab", "Grab / use / drop", &[key(KeyCode::KeyE)]),
-    Control::new("throw", "Throw (hold)", &[mouse(MouseButton::Right), key(KeyCode::KeyQ)]),
-    Control::new("act", "Slap / gnaw / eat / use", &[mouse(MouseButton::Left)]),
-    Control::new("pocket1", "Cheek pouch 1", &[key(KeyCode::Digit1)]),
-    Control::new("pocket2", "Cheek pouch 2", &[key(KeyCode::Digit2)]),
-    Control::new("pocket3", "Cheek pouch 3", &[key(KeyCode::Digit3)]),
-    Control::new("pocket4", "Cheek pouch 4", &[key(KeyCode::Digit4)]),
-    Control::new("pocket5", "Cheek pouch 5", &[key(KeyCode::Digit5)]),
-    Control::new("look_left", "Look left", &[key(KeyCode::ArrowLeft)]),
-    Control::new("look_right", "Look right", &[key(KeyCode::ArrowRight)]),
-    Control::new("look_up", "Look up", &[key(KeyCode::ArrowUp)]),
-    Control::new("look_down", "Look down", &[key(KeyCode::ArrowDown)]),
-];
+/// DAM's controls, rebindable in Settings > Controls. Prompts show them as `<kbd>@id</kbd>`.
+pub mod keys {
+    use bba_input::{Control, key, mouse};
+    use bevy::prelude::{KeyCode, MouseButton};
+    pub const FORWARD: Control = Control::new("forward", "Move forward", &[key(KeyCode::KeyW)]);
+    pub const BACK: Control = Control::new("back", "Move back", &[key(KeyCode::KeyS)]);
+    pub const LEFT: Control = Control::new("left", "Move left", &[key(KeyCode::KeyA)]);
+    pub const RIGHT: Control = Control::new("right", "Move right", &[key(KeyCode::KeyD)]);
+    pub const JUMP: Control = Control::new("jump", "Jump / swim up", &[key(KeyCode::Space)]);
+    pub const SPRINT: Control = Control::new("sprint", "Sprint", &[key(KeyCode::ShiftLeft), key(KeyCode::ShiftRight)]);
+    pub const DIVE: Control = Control::new("dive", "Dive", &[key(KeyCode::KeyC)]);
+    pub const GRAB: Control = Control::new("grab", "Grab / use / drop", &[key(KeyCode::KeyE)]);
+    pub const THROW: Control = Control::new("throw", "Throw (hold)", &[mouse(MouseButton::Right), key(KeyCode::KeyQ)]);
+    pub const ACT: Control = Control::new("act", "Slap / gnaw / eat / use", &[mouse(MouseButton::Left)]);
+    pub const POCKET1: Control = Control::new("pocket1", "Cheek pouch 1", &[key(KeyCode::Digit1)]);
+    pub const POCKET2: Control = Control::new("pocket2", "Cheek pouch 2", &[key(KeyCode::Digit2)]);
+    pub const POCKET3: Control = Control::new("pocket3", "Cheek pouch 3", &[key(KeyCode::Digit3)]);
+    pub const POCKET4: Control = Control::new("pocket4", "Cheek pouch 4", &[key(KeyCode::Digit4)]);
+    pub const POCKET5: Control = Control::new("pocket5", "Cheek pouch 5", &[key(KeyCode::Digit5)]);
+    pub const LOOK_LEFT: Control = Control::new("look_left", "Look left", &[key(KeyCode::ArrowLeft)]);
+    pub const LOOK_RIGHT: Control = Control::new("look_right", "Look right", &[key(KeyCode::ArrowRight)]);
+    pub const LOOK_UP: Control = Control::new("look_up", "Look up", &[key(KeyCode::ArrowUp)]);
+    pub const LOOK_DOWN: Control = Control::new("look_down", "Look down", &[key(KeyCode::ArrowDown)]);
+    pub const ALL: &[Control] = &[FORWARD, BACK, LEFT, RIGHT, JUMP, SPRINT, DIVE, GRAB, THROW, ACT, POCKET1, POCKET2, POCKET3, POCKET4, POCKET5, LOOK_LEFT, LOOK_RIGHT, LOOK_UP, LOOK_DOWN];
+}
 pub const GNAW_PERIOD: f32 = 0.65;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Anim { Tail, Gnaw, Throw }
 
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component)]
 pub struct Beaver {
     pub id: u8, pub local: bool, pub name: String,
     pub pos: Vec3, pub vel: Vec3, pub vel_s: Vec3, pub vy: f32, pub kv: Vec3, pub ground: bool, pub swim: bool, pub was_swim: bool, pub diving: bool, pub moving: bool, pub sprint: bool,
     pub yaw: f32, pub pitch: f32, pub face: f32, pub face_t: f32,
     pub held: Option<Entity>, pub charging: bool, pub charge: f32, pub eating: bool, pub eat_p: f32,
     pub hp: f32, pub food: f32, pub alive: bool, pub inv: f32, pub atk_cd: f32, pub gnaw_cd: f32,
-    pub anim: Option<(Anim, f32)>, pub last_hurt: f32, pub hurt_k: f32, pub step_t: f32,
+    #[reflect(ignore)] pub anim: Option<(Anim, f32)>, pub last_hurt: f32, pub hurt_k: f32, pub step_t: f32,
     pub last_ate: f32, pub food_t: f32, pub starve_t: f32, pub reg_t: f32, pub dead_t: f32, pub eat_snd: f32,
-    pub max_hp: f32, pub pockets: Vec<Option<Stash>>,
+    pub max_hp: f32, #[reflect(ignore)] pub pockets: Vec<Option<Stash>>,
 }
 impl Beaver {
     pub fn new(id: u8, local: bool, name: &str, pos: Vec3) -> Self {
@@ -134,9 +138,9 @@ fn place_on_load(mut ev: MessageReader<LoadLevel>, mut q: Query<&mut Beaver>) {
     }
 }
 
-fn look_input(mm: Res<AccumulatedMouseMotion>, c: Controls, shell: Res<Shell>, set: Res<Settings>, time: Res<Time>, mut q: Query<&mut Beaver>, cam: Query<&Projection, With<MainCam>>) {
+fn look_input(mm: Res<AccumulatedMouseMotion>, c: Controls, shell: Res<Shell>, screen: Res<State<Screen>>, set: Res<Settings>, time: Res<Time>, mut q: Query<&mut Beaver>, cam: Query<&Projection, With<MainCam>>) {
     let dt = time.delta_secs();
-    if shell.paused || shell.menu { return; }
+    if *screen.get() != Screen::Play { return; }
     // the same turn per pixel at every field of view
     let fov = match cam.single() { Ok(Projection::Perspective(p)) => p.fov.to_degrees(), _ => set.fov };
     let fs = SENS_BASE * set.sens * fov / 65.0;
@@ -147,16 +151,15 @@ fn look_input(mm: Res<AccumulatedMouseMotion>, c: Controls, shell: Res<Shell>, s
             b.yaw -= mm.delta.x * fs;
             b.pitch = clamp(b.pitch + mm.delta.y * fs * inv, -1.45, 1.45);
         }
-        if c.pressed("look_left") { b.yaw += 2.2 * dt; }
-        if c.pressed("look_right") { b.yaw -= 2.2 * dt; }
-        if c.pressed("look_up") { b.pitch = clamp(b.pitch - 1.4 * dt, -1.45, 1.45); }
-        if c.pressed("look_down") { b.pitch = clamp(b.pitch + 1.4 * dt, -1.45, 1.45); }
+        if c.pressed(keys::LOOK_LEFT) { b.yaw += 2.2 * dt; }
+        if c.pressed(keys::LOOK_RIGHT) { b.yaw -= 2.2 * dt; }
+        if c.pressed(keys::LOOK_UP) { b.pitch = clamp(b.pitch - 1.4 * dt, -1.45, 1.45); }
+        if c.pressed(keys::LOOK_DOWN) { b.pitch = clamp(b.pitch + 1.4 * dt, -1.45, 1.45); }
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn move_local(
-    time: Res<Time>, c: Controls, geo: Res<Geo>, shell: Res<Shell>, mut q: Query<(&mut Beaver, &mut Transform)>,
+    time: Res<Time>, c: Controls, geo: Res<Geo>, screen: Res<State<Screen>>, mut q: Query<(&mut Beaver, &mut Transform)>,
     trees: Query<&Tree>, rocks: Query<(&Rock, &Transform), Without<Beaver>>, obst: Query<(&Obstacle, &Transform), (Without<Beaver>, Without<Rock>)>, masses: Query<&Thing>,
     mut models: Query<&mut Transform, (With<BeaverModel>, Without<Beaver>, Without<Rock>, Without<Obstacle>)>,
 ) {
@@ -166,13 +169,16 @@ fn move_local(
         if !b.local { continue; }
         b.atk_cd -= dt; b.face_t -= dt; b.gnaw_cd -= dt; b.inv -= dt; b.hurt_k = (b.hurt_k - dt * 2.0).max(0.0);
         if !b.alive { tf.translation = b.pos; continue; }
-        let active = !shell.paused && !shell.menu;
-        let k = |id: &str| active && c.pressed(id);
+        let active = *screen.get() == Screen::Play;
+        let k = |ctl| active && c.pressed(ctl);
         let f = fwd(b.yaw); let r = Vec3::new(-b.yaw.cos(), 0.0, b.yaw.sin());
         let mut mv = Vec3::ZERO;
-        if k("forward") { mv += f; } if k("back") { mv -= f; } if k("right") { mv += r; } if k("left") { mv -= r; }
+        if k(keys::FORWARD) { mv += f; }
+        if k(keys::BACK) { mv -= f; }
+        if k(keys::RIGHT) { mv += r; }
+        if k(keys::LEFT) { mv -= r; }
         let heavy = b.held.and_then(|h| masses.get(h).ok()).map(|t| clamp(t.mass / 40.0, 0.0, 0.35)).unwrap_or(0.0);
-        b.sprint = k("sprint");
+        b.sprint = k(keys::SPRINT);
         let spd = 7.0 * if b.sprint { 1.45 } else { 1.0 } * if b.swim { 1.4 } else { 1.0 } * (1.0 - heavy);
         let before = b.pos;
         b.moving = false;
@@ -189,21 +195,20 @@ fn move_local(
         b.swim = gy < wl - 0.55;
         if b.swim && !b.was_swim { sfx("splash", clamp(-b.vy / 8.0, 0.4, 1.4)); }
         b.was_swim = b.swim;
-        b.diving = b.swim && k("dive");
+        b.diving = b.swim && k(keys::DIVE);
         if b.swim {
             let target = if b.diving { (gy + 0.15).max(wl - 2.6) } else { wl - 0.55 };
             b.pos.y = lerp(b.pos.y, target, (dt * if b.diving { 2.2 } else { 6.0 }).min(1.0));
             b.vy = 0.0; b.ground = false;
-            if k("jump") { b.pos.y = b.pos.y.max(wl - 0.3); }
+            if k(keys::JUMP) { b.pos.y = b.pos.y.max(wl - 0.3); }
         } else {
             b.vy -= 26.0 * dt; b.pos.y += b.vy * dt;
             if b.pos.y <= gy { if b.vy < -9.0 { sfx("step", 1.0); } b.pos.y = gy; b.vy = 0.0; b.ground = true; } else if b.pos.y - gy > 0.25 { b.ground = false; }
-            if k("jump") && b.ground { b.vy = 8.5; b.ground = false; }
+            if k(keys::JUMP) && b.ground { b.vy = 8.5; b.ground = false; }
         }
         b.vel = (b.pos - before) / dt.max(0.001);
         let v = b.vel; b.vel_s = b.vel_s.lerp(v, 0.25);
         if b.charging { b.charge = (b.charge + dt / 0.8).min(1.0); }
-        // footsteps
         if b.moving && b.ground && !b.swim { b.step_t -= dt * if b.sprint { 1.45 } else { 1.0 }; if b.step_t <= 0.0 { b.step_t = 0.36; sfx("step", 0.0); } }
         if let Some((a, t)) = b.anim { let t = t + dt; b.anim = if t > 0.3 { None } else { Some((a, t)) }; }
         tf.translation = b.pos;
@@ -212,7 +217,6 @@ fn move_local(
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn find_look(q: Query<&Beaver>, things: Query<(Entity, &Thing, &Transform)>, trees: Query<(Entity, &Tree)>, inter: Query<(Entity, &Interact)>, prog: Res<Prog>, mut look: ResMut<LookAt>) {
     let Some(b) = q.iter().find(|b| b.local) else { return; };
     let cp = b.eye(); let dir = b.look_dir();
@@ -276,32 +280,30 @@ pub fn obj_ref(it: &Interact, npc: Option<&NpcC>) -> ObjRef {
     match it.kind { IKind::Npc => ObjRef::Npc(npc.map(|n| n.id).unwrap_or(0)), IKind::Ped(i) => ObjRef::Ped(i), IKind::Wheel => ObjRef::Wheel, IKind::Raft => ObjRef::Raft, IKind::Mud(i) => ObjRef::Mud(i) }
 }
 
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn local_input(
-    c: Controls, shell: Res<Shell>, geo: Res<Geo>, look: Res<LookAt>,
+    c: Controls, shell: Res<Shell>, screen: Res<State<Screen>>, geo: Res<Geo>, look: Res<LookAt>,
     mut bq: Query<(Entity, &mut Beaver)>, things: Query<&Thing>, trees: Query<&Tree>, inter: Query<(&Interact, Option<&NpcC>)>, mut acts: MessageWriter<Act>,
 ) {
     let Some((me, mut b)) = bq.iter_mut().find(|(_, b)| b.local) else { return; };
     let mut act = |k: ActK| { acts.write(Act { by: me, k }); };
-    if !b.alive || !shell.locked || shell.paused {
+    if !b.alive || !shell.locked || *screen.get() != Screen::Play {
         if b.charging { b.charging = false; }
         if b.eating { b.eating = false; act(ActK::Eat(false)); }
         return;
     }
     let now = geo.time;
-    // cheek pouches
-    for (i, id) in ["pocket1", "pocket2", "pocket3", "pocket4", "pocket5"].into_iter().enumerate() {
-        if c.just_pressed(id) { act(ActK::Pocket(i as u8)); }
+    for (i, p) in [keys::POCKET1, keys::POCKET2, keys::POCKET3, keys::POCKET4, keys::POCKET5].into_iter().enumerate() {
+        if c.just_pressed(p) { act(ActK::Pocket(i as u8)); }
     }
     // grab what you look at, use what you look at, or drop what you hold
-    if c.just_pressed("grab") {
+    if c.just_pressed(keys::GRAB) {
         if let Some(t) = look.thing.and_then(|e| things.get(e).ok()) { act(ActK::Grab(t.nid)); }
         else if let Some((it, npc)) = look.obj.and_then(|e| inter.get(e).ok()) { act(ActK::Use(obj_ref(it, npc))); }
         else if b.held.is_some() { act(ActK::Drop); }
     }
     // wind up a throw, release to throw
-    let charge_down = c.just_pressed("throw");
-    let charge_up = c.just_released("throw");
+    let charge_down = c.just_pressed(keys::THROW);
+    let charge_up = c.just_released(keys::THROW);
     if charge_down && b.held.is_some() { b.charging = true; b.charge = 0.0; }
     if charge_up && b.charging {
         b.charging = false;
@@ -311,12 +313,12 @@ fn local_input(
     // act: eat what you hold / fire your weapon / gnaw the tree you look at / tail-slap
     let held = b.held.and_then(|h| things.get(h).ok());
     let held_edible = held.map(edible).unwrap_or(false);
-    let eat = c.pressed("act") && held_edible;
+    let eat = c.pressed(keys::ACT) && held_edible;
     if eat != b.eating { b.eating = eat; act(ActK::Eat(eat)); }
     if let Some(w) = held.and_then(|t| weap(t.key)) {
-        let pull = if w.auto { c.pressed("act") } else { c.just_pressed("act") };
+        let pull = if w.auto { c.pressed(keys::ACT) } else { c.just_pressed(keys::ACT) };
         if pull && b.atk_cd <= 0.0 { b.atk_cd = w.cd; b.face = b.yaw; b.face_t = 0.5; act(ActK::Fire); }
-    } else if c.just_pressed("act") && !held_edible {
+    } else if c.just_pressed(keys::ACT) && !held_edible {
         if b.held.is_none() && let Some(tree) = look.tree.and_then(|e| trees.get(e).ok()) {
             if b.gnaw_cd <= 0.0 && tree.falling.is_none() {
                 b.gnaw_cd = 0.1;
@@ -335,7 +337,6 @@ fn local_input(
     }
 }
 
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn apply_acts(
     mut ev: MessageReader<Act>, geo: Res<Geo>, mut bq: Query<(Entity, &mut Beaver)>,
     mut things: Query<(Entity, &mut Thing, &Transform, &mut Velocity, &mut ExternalImpulse, &mut CollisionGroups, &mut Sleeping)>,
@@ -431,7 +432,6 @@ fn release(things: &mut Query<(Entity, &mut Thing, &Transform, &mut Velocity, &m
 }
 
 /// hunger, eating what you hold, regeneration, death and respawn
-#[allow(clippy::type_complexity)]
 fn vitals(time: Res<Time>, geo: Res<Geo>, prog: Res<Prog>, mut cmd: Commands, mut bq: Query<&mut Beaver>, mut things: Query<(Entity, &mut Thing, &Transform, &mut Velocity, &mut CollisionGroups)>) {
     let dt = time.delta_secs().min(0.1);
     let now = geo.time;
@@ -475,7 +475,7 @@ fn vitals(time: Res<Time>, geo: Res<Geo>, prog: Res<Prog>, mut cmd: Commands, mu
                 for k in 0..n {
                     let a = k as f32 / n as f32 * std::f32::consts::TAU + rand(-0.3, 0.3);
                     crate::things::queue_spawn("twigs", at + Vec3::new(a.cos() * 0.4, 0.3 + k as f32 * 0.05, a.sin() * 0.4), crate::things::SpawnOpts {
-                        golden: t.golden, color: t.d.c, rating: q, name: Some(format!("{base} Twigs")), yaw: Some(rand(0.0, 6.28)),
+                        golden: t.golden, color: t.d.c, rating: q, name: Some(format!("{base} Twigs")), yaw: Some(rand(0.0, std::f32::consts::TAU)),
                         vel: Vec3::new(a.cos() * rand(2.0, 3.5), rand(3.0, 5.0), a.sin() * rand(2.0, 3.5)), ..default() });
                 }
                 bba_juice::burst(at, t.d.c, 14, 4.0, 0.12);
@@ -487,7 +487,6 @@ fn vitals(time: Res<Time>, geo: Res<Geo>, prog: Res<Prog>, mut cmd: Commands, mu
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn camera_follow(time: Res<Time>, geo: Res<Geo>, set: Res<Settings>, q: Query<&Beaver>, mut cam: Query<(&mut Transform, &mut Projection, &mut bevy::pbr::DistanceFog), With<MainCam>>, mut st: Local<CamFeel>,
     mut sky: Query<&mut Transform, (With<SkyDome>, Without<MainCam>)>) {
     let dt = time.delta_secs().min(0.1);
@@ -519,7 +518,6 @@ fn camera_follow(time: Res<Time>, geo: Res<Geo>, set: Res<Settings>, q: Query<&B
 #[derive(Default)]
 pub struct HudMemo { t: f32 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_hud(time: Res<Time>, q: Query<&Beaver>, look: Res<LookAt>, trees: Query<&Tree>, dam: Res<Dam>, geo: Res<Geo>, prog: Res<Prog>, things: Query<&Thing>, mut memo: Local<HudMemo>,
     ws: Res<crate::combat::WaveSt>, raid: Res<crate::combat::RaidSt>) {
     memo.t -= time.delta_secs();

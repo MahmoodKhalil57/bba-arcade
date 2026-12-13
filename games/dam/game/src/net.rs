@@ -90,11 +90,10 @@ impl Plugin for NetPlugin {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn commands(mut ev: MessageReader<UiCmd>, mut net: ResMut<Net>, mut st: ResMut<crate::save::SaveSt>, bq: Query<&Beaver>) {
+fn commands(mut ev: MessageReader<crate::cmd::GameCmd>, mut net: ResMut<Net>, mut st: ResMut<crate::save::SaveSt>, bq: Query<&Beaver>) {
     for c in ev.read() {
-        match c.cmd.as_str() {
-            "host" => if net.role == Role::Solo && let Some(a) = JoinArg::parse(&c.arg) {
+        match c {
+            crate::cmd::GameCmd::Host(arg) => if net.role == Role::Solo && let Some(a) = JoinArg::parse(arg) {
                 if !bba_net::AVAILABLE { toast("co-op runs in the browser build.", false, 3000); }
                 bba_net::open(&a.url, a.ice());
                 net.role = Role::Host; net.my_id = 1; net.next_id = 2;
@@ -102,13 +101,13 @@ fn commands(mut ev: MessageReader<UiCmd>, mut net: ResMut<Net>, mut st: ResMut<c
                 set_forward(true);
                 status(&net);
             },
-            "join" => if net.role == Role::Solo && let Some(a) = JoinArg::parse(&c.arg) {
+            crate::cmd::GameCmd::Join(arg) => if net.role == Role::Solo && let Some(a) = JoinArg::parse(arg) {
                 bba_net::open(&a.url, a.ice());
                 net.role = Role::Guest; net.name = a.name_or("beaver");
                 st.started = false;
                 status(&net);
             },
-            "netstate" => {
+            crate::cmd::GameCmd::NetState => {
                 let me = bq.iter().find(|b| b.local);
                 event("netstate", &json!({ "role": format!("{:?}", net.role), "id": net.my_id, "welcomed": net.welcomed, "peers": net.peers.len(),
                     "things": net.things.len(), "enemies": net.enemies.len(), "players": net.players.len(), "sent": net.sent, "recv": net.recv,
@@ -175,7 +174,6 @@ fn set_pose(b: &mut Beaver, p: &PoseR) {
     b.face = p.y;
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn poll(mut net: ResMut<Net>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,
     mut bq: Query<(Entity, &mut Beaver)>, mut nt: Query<&mut NetT>, mut acts: MessageWriter<Act>, mut load: MessageWriter<LoadLevel>,
     (mut dam, mut prog, things): (ResMut<Dam>, ResMut<Prog>, Query<(Entity, &Thing)>)) {
@@ -285,7 +283,6 @@ fn poll(mut net: ResMut<Net>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshe
 }
 
 // ---------------------------------------------------------------- guest: draw what the host sent
-#[allow(clippy::too_many_arguments)]
 fn apply_trees(mut net: ResMut<Net>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>, mut q: Query<(Entity, &mut Tree)>) {
     let Some(list) = net.trees.take() else { return; };
     let first = q.is_empty();
@@ -304,7 +301,6 @@ fn apply_trees(mut net: ResMut<Net>, mut cmd: Commands, mut kit: ResMut<Kit>, mu
     for (e, t) in &q { if t.falling.is_none() && !seen.contains(&t.id) { cmd.entity(e).despawn(); } }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn apply_snap(mut net: ResMut<Net>, geo: Res<Geo>, mut spn: Spawner, mut things: Query<(&mut Thing, &mut NetT)>,
     mut enemies: Query<(&mut Enemy, &mut NetT), Without<Thing>>, mut bq: Query<(Entity, &mut Beaver)>, mut nt: Query<&mut NetT, (Without<Thing>, Without<Enemy>)>) {
     if net.role != Role::Guest { return; }
@@ -316,9 +312,10 @@ fn apply_snap(mut net: ResMut<Net>, geo: Res<Geo>, mut spn: Spawner, mut things:
     for p in &s.pl {
         if p.id == net.my_id { continue; }
         alive_p.push(p.id);
-        let e = match net.players.get(&p.id).copied().filter(|e| bq.contains(*e)) {
-            Some(e) => e,
-            None => { let e = spawn_remote(&mut spn.cmd, &mut spn.kit, &mut spn.meshes, &mut spn.mats, p.id, "friend", Vec3::from(p.p)); net.players.insert(p.id, e); continue; }
+        let Some(e) = net.players.get(&p.id).copied().filter(|e| bq.contains(*e)) else {
+            let e = spawn_remote(&mut spn.cmd, &mut spn.kit, &mut spn.meshes, &mut spn.mats, p.id, "friend", Vec3::from(p.p));
+            net.players.insert(p.id, e);
+            continue;
         };
         if let Ok((_, mut b)) = bq.get_mut(e) { set_pose(&mut b, p); if !p.nm.is_empty() && b.name != p.nm { b.name = p.nm.clone(); } }
         if let Ok(mut t) = nt.get_mut(e) { t.p = Vec3::from(p.p); t.q = Quat::from_rotation_y(p.y); }
@@ -326,7 +323,6 @@ fn apply_snap(mut net: ResMut<Net>, geo: Res<Geo>, mut spn: Spawner, mut things:
     let gone: Vec<u8> = net.players.keys().filter(|k| !alive_p.contains(k)).copied().collect();
     for k in gone { if let Some(e) = net.players.remove(&k) && bq.contains(e) { spn.cmd.entity(e).despawn(); } }
     let holder = |id: u8, net: &Net| -> Option<Entity> { if id == 0 { None } else if id == net.my_id { me } else { net.players.get(&id).copied() } };
-    // things
     let mut keep = std::collections::HashSet::new();
     for r in &s.th {
         keep.insert(r.n);
@@ -345,7 +341,6 @@ fn apply_snap(mut net: ResMut<Net>, geo: Res<Geo>, mut spn: Spawner, mut things:
     }
     let drop: Vec<u32> = net.things.keys().filter(|k| !keep.contains(k)).copied().collect();
     for k in drop { if let Some(e) = net.things.remove(&k) && things.contains(e) { spn.cmd.entity(e).despawn(); } }
-    // enemies
     let mut keep_e = std::collections::HashSet::new();
     for r in &s.en {
         keep_e.insert(r.id);
@@ -384,7 +379,6 @@ fn name_tags(net: Res<Net>, q: Query<(&Beaver, &Transform)>, mut had: Local<bool
 }
 
 // ---------------------------------------------------------------- sending
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn send_out(time: Res<Time>, mut net: ResMut<Net>, mut acts: MessageReader<Act>, mut loads: MessageReader<LoadLevel>, bq: Query<(Entity, &Beaver)>,
     things: Query<(Entity, &Thing, &Transform)>, enemies: Query<(Entity, &Enemy)>, trees: Query<&Tree>, (dam, prog): (Res<Dam>, Res<Prog>)) {
     let dt = time.delta_secs();
@@ -415,7 +409,6 @@ fn send_out(time: Res<Time>, mut net: ResMut<Net>, mut acts: MessageReader<Act>,
             for (id, k) in hurts { if let Some(pk) = net.peers.iter().find(|p| p.id == id).map(|p| p.key.clone()) { send(&mut net, &pk, true, &Msg::Hurt(k.into())); } }
             if net.peers.is_empty() { return; }
             let pid = |e: Option<Entity>| -> u8 { e.and_then(|e| bq.get(e).ok()).map(|(_, b)| if b.local { 1 } else { b.id }).unwrap_or(0) };
-            // snapshots
             net.snap_t -= dt;
             if net.snap_t <= 0.0 {
                 net.snap_t = 1.0 / 15.0;

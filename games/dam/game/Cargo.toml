@@ -4,6 +4,7 @@ description = "DAM: build the best dam (a BBA Arcade game)"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 bevy = { workspace = true, features = ["bevy_asset", "bevy_core_pipeline", "bevy_pbr", "bevy_render", "bevy_window", "bevy_winit", "bevy_log", "bevy_gizmos", "bevy_post_process", "bevy_anti_alias", "bevy_light", "bevy_camera", "bevy_mesh", "bevy_image", "tonemapping_luts", "smaa_luts", "ktx2", "zstd_rust"] }
@@ -30,5 +31,9 @@ bevy = { workspace = true, features = ["multi_threaded"] }
 [features]
 webgpu = ["bevy/webgpu"]
 webgl2 = ["bevy/webgl2"]
-# desktop only: link Bevy as a DLL so rebuilds only relink the game (fast iteration)
-dyn = ["bevy/dynamic_linking"]
+# desktop only: link Bevy as a DLL so rebuilds only relink the game, and include the Bevy Remote Protocol
+# (served only when started with `--remote`; see tools/brp.mjs)
+dyn = ["bevy/dynamic_linking", "bba-app/remote"]
+
+[lints]
+workspace = true

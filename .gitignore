@@ -1,7 +1,6 @@
-# build output: dist/ is what the `main` branch holds (node publish.mjs), target/ is cargo's
+# build output: dist/ is a checkout of the `main` branch (build.mjs writes it, publish.mjs commits it), target/ is cargo's
 target/
 dist/
-.publish/
 # desktop saves written next to a game when you run it natively
 games/*/game/*_save.json
 games/*/game/*_name.json

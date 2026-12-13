@@ -10,3 +10,6 @@ license.workspace = true
 bevy = { workspace = true, features = ["bevy_log"] }
 serde_json.workspace = true
 bba-web.workspace = true
+
+[lints]
+workspace = true

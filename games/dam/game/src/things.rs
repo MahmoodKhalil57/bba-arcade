@@ -16,13 +16,14 @@ use std::f32::consts::PI;
 #[derive(Component)]
 pub struct Ground;
 
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component, from_reflect = false)]
 pub struct Thing {
-    pub nid: u32, pub key: &'static str, pub d: &'static Sp, pub size: f32, pub alive: bool, pub hp: f32, pub r: f32, pub buoy: f32, pub mass: f32, pub len: f32,
+    pub nid: u32, pub key: &'static str, #[reflect(ignore)] pub d: &'static Sp, pub size: f32, pub alive: bool, pub hp: f32, pub r: f32, pub buoy: f32, pub mass: f32, pub len: f32,
     pub golden: bool, pub cook: f32, pub mult: f32, pub drip: bool,
     pub held_by: Option<Entity>, pub grab_t: f32, pub thrown_t: f32, pub thrown_by: Option<Entity>, pub thrown_from: Vec3, pub released_t: f32, pub no_self: Option<Entity>,
     pub in_water: Option<bool>, pub on_ground: bool, pub flash: f32, pub ai_t: f32, pub wrig: f32, pub landed: bool, pub prev_vel: Vec3, pub snd_t: f32,
-    pub vis: Entity, pub rig: Rig, pub born: f32, pub pond: bool, pub hit_t: f32,
+    pub vis: Entity, #[reflect(ignore)] pub rig: Rig, pub born: f32, pub pond: bool, pub hit_t: f32,
     /// phase 2: a pouch's coin value, bottle note read, colours before cooking, critter AI timers, crate smashed
     pub worth: f32, pub noted: bool, pub orig: Vec<Color>, pub escape_t: f32, pub bite_t: f32, pub lunge: f32, pub broke: bool, pub last_holder: Option<Entity>,
     /// phase 3: trophies carry their own name / rating / colour
@@ -99,7 +100,6 @@ pub fn chew_yield(t: &Thing) -> (usize, f32) {
 pub fn twig_word(q: f32) -> &'static str { if q >= 2.5 { "iron-hard" } else if q >= 1.7 { "strong" } else if q >= 1.0 { "sturdy" } else { "flimsy" } }
 pub fn edible(t: &Thing) -> bool { !t.alive && (t.d.food > 0.0 || t.d.k == Kind::Wood) }
 
-#[allow(clippy::too_many_arguments)]
 pub fn spawn_thing(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>, mats: &mut Assets<StandardMaterial>, seq: &mut ThingSeq, now: f32, key: &'static str, pos: Vec3, o: SpawnOpts) -> Entity {
     let d = sp(key);
     let creature = matches!(d.k, Kind::Fish | Kind::Critter);
@@ -115,7 +115,6 @@ pub fn spawn_thing(cmd: &mut Commands, kit: &mut Kit, meshes: &mut Assets<Mesh>,
         Kind::Build if key == "twigs" => twigs(if o.color != 0 { o.color } else { d.c }, o.golden),
         _ => loot(key, d),
     };
-    // physics shape
     let (collider, r) = match d.k {
         Kind::Wood => {
             let r = 0.3; let n = ((len / 0.7).round() as usize).max(2);
@@ -176,7 +175,6 @@ pub fn hold_quat(b: &Beaver, t: &Thing) -> Quat {
     view_quat(b.yaw, b.pitch) * rel
 }
 
-#[allow(clippy::type_complexity)]
 fn thing_forces(time: Res<Time>, geo: Res<Geo>, mut q: Query<(&mut Thing, &Transform, &mut Velocity, &mut ExternalForce, &mut Sleeping, &mut CollisionGroups)>, beavers: Query<&Beaver>) {
     let h = time.delta_secs().min(0.25);
     if h <= 0.0 { return; }
@@ -223,7 +221,6 @@ fn thing_forces(time: Res<Time>, geo: Res<Geo>, mut q: Query<(&mut Thing, &Trans
     }
 }
 
-#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn thing_update(
     time: Res<Time>, geo: Res<Geo>, mut cmd: Commands, mut q: Query<(Entity, &mut Thing, &mut Transform, &mut Velocity, &mut Sleeping)>,
     mut sq: Query<&mut Squash>, mut dam: ResMut<Dam>, mut beavers: Query<&mut Beaver>, pond: Query<(), With<PondFish>>,
@@ -337,7 +334,6 @@ pub fn remove_thing(cmd: &mut Commands, e: Entity, t: &Thing, beavers: &mut Quer
     cmd.entity(e).despawn();
 }
 
-#[allow(clippy::too_many_arguments)]
 fn on_tree_fell(mut ev: MessageReader<TreeFell>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,
     mut seq: ResMut<ThingSeq>, geo: Res<Geo>, mut things: Query<(&mut Thing, &Transform)>, mut beavers: Query<(&mut Beaver, &Transform), Without<Thing>>) {
     for f in ev.read() {
@@ -368,7 +364,6 @@ pub struct RiverT { pond: f32, drift: f32, twig: f32 }
 impl Default for RiverT { fn default() -> Self { RiverT { pond: 2.0, drift: 3.0, twig: 2.0 } } }
 
 /// the river carries things down to your dam; once the dam reaches the surface, fish move into your pond
-#[allow(clippy::too_many_arguments)]
 fn river_spawns(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<crate::econ::Prog>, mut rt: ResMut<RiverT>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StandardMaterial>>, mut seq: ResMut<ThingSeq>, things: Query<&Thing>, mut load: MessageReader<LoadLevel>) {
     if load.read().count() > 0 { *rt = RiverT::default(); }
@@ -385,7 +380,7 @@ fn river_spawns(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<crate::
         if have < want && n < 95 {
             let z = rand(-28.0, -6.0); let x = river_x(z) + rand(-4.0, 4.0);
             let key = rng.wpick(l.pond);
-            let e = spawn_thing(&mut cmd, &mut kit, &mut meshes, &mut mats, &mut seq, geo.time, key, Vec3::new(x, geo.water_up - 0.6, z), SpawnOpts { yaw: Some(rand(0.0, 6.28)), drip: rnd() < prog.drip_chance(), ..default() });
+            let e = spawn_thing(&mut cmd, &mut kit, &mut meshes, &mut mats, &mut seq, geo.time, key, Vec3::new(x, geo.water_up - 0.6, z), SpawnOpts { yaw: Some(rand(0.0, std::f32::consts::TAU)), drip: rnd() < prog.drip_chance(), ..default() });
             cmd.entity(e).insert(PondFish);
         }
     }
@@ -395,7 +390,7 @@ fn river_spawns(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<crate::
         if n < 70 {
             let z = -70.0; let x = river_x(z) + rng.gauss() * 2.2;
             spawn_thing(&mut cmd, &mut kit, &mut meshes, &mut mats, &mut seq, geo.time, "twigs", Vec3::new(x, geo.water_up + 0.3, z),
-                SpawnOpts { yaw: Some(rand(0.0, 6.28)), rating: RIVER_Q, ..default() });
+                SpawnOpts { yaw: Some(rand(0.0, std::f32::consts::TAU)), rating: RIVER_Q, ..default() });
         }
     }
     if rt.drift <= 0.0 {
@@ -417,7 +412,7 @@ fn river_spawns(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<crate::
                 key = "twigs"; d = sp(key);
             }
             spawn_thing(&mut cmd, &mut kit, &mut meshes, &mut mats, &mut seq, geo.time, key, Vec3::new(x, geo.water_up + 0.3, z),
-                SpawnOpts { golden: o.golden, color: o.color, rating: o.rating, name: o.name, yaw: Some(rand(0.0, 6.28)), drip: d.k == Kind::Critter && rnd() < prog.drip_chance(),
+                SpawnOpts { golden: o.golden, color: o.color, rating: o.rating, name: o.name, yaw: Some(rand(0.0, std::f32::consts::TAU)), drip: d.k == Kind::Critter && rnd() < prog.drip_chance(),
                     worth: if key == "pouch" { (rand(20.0, 50.0) * MULT[li]).round() } else { 0.0 }, ..default() });
         }
     }

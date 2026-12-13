@@ -37,12 +37,13 @@ pub fn request_raid(k: RaidKind) -> bool { if RAID_BUSY.with(|b| b.get()) { retu
 pub fn boom(p: Vec3, r: f32, dmg: f32, player: bool, by: Option<Entity>) { BLASTS.with(|q| q.borrow_mut().push(Blast { p, r, dmg, player, by })); }
 
 // ---------------------------------------------------------------- components and state
-#[derive(Component)]
+#[derive(Component, Reflect)]
+#[reflect(Component, from_reflect = false)]
 pub struct Enemy {
-    pub c: &'static EType, pub pos: Vec3, pub hp: f32, pub max_hp: f32, pub yaw: f32, pub cd: f32, pub aggro_t: f32, pub flash: f32,
+    #[reflect(ignore)] pub c: &'static EType, pub pos: Vec3, pub hp: f32, pub max_hp: f32, pub yaw: f32, pub cd: f32, pub aggro_t: f32, pub flash: f32,
     pub kv: Vec3, pub vy: f32, pub air: f32, pub special: f32, pub p2_t: f32, pub charging: f32, pub charge_hit: bool, pub seed: f32,
     pub dead: bool, pub moving: bool, pub spd: f32, pub atk: f32, pub phase: u8, pub immortal: f32, pub beam_t: f32,
-    pub vis: Entity, pub s0: f32, pub rig: Rig, pub step: f32, pub sw: f32, pub fl_on: bool, pub e0: Vec<LinearRgba>,
+    pub vis: Entity, pub s0: f32, #[reflect(ignore)] pub rig: Rig, pub step: f32, pub sw: f32, pub fl_on: bool, pub e0: Vec<LinearRgba>,
 }
 impl Enemy { pub fn center(&self) -> Vec3 { self.pos + Vec3::Y * self.c.hc } }
 
@@ -203,7 +204,6 @@ fn push_things<F: bevy::ecs::query::QueryFilter>(things: &mut Query<(&mut Thing,
 // ---------------------------------------------------------------- enemy AI
 type ThingsQ<'w, 's, F> = Query<'w, 's, (&'static mut Thing, &'static Transform, &'static mut Velocity, &'static mut Sleeping), F>;
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn enemy_ai(time: Res<Time>, geo: Res<Geo>, mut dam: ResMut<Dam>, mut raid: ResMut<RaidSt>, mut spn: Spawner, mut q: Query<(Entity, &mut Enemy, &mut Transform)>,
     mut bq: Query<(Entity, &mut Beaver)>, mut things: ThingsQ<Without<Enemy>>) {
     let dt = time.delta_secs().min(0.05);
@@ -291,7 +291,6 @@ fn enemy_ai(time: Res<Time>, geo: Res<Geo>, mut dam: ResMut<Dam>, mut raid: ResM
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn phase2_special(e: &mut Enemy, to_p: f32, tp: Vec3, spn: &mut Spawner, bq: &mut Query<(Entity, &mut Beaver)>, things: &mut ThingsQ<Without<Enemy>>, geo: &Geo) {
     match e.c.p2 {
         P2::Slam => {
@@ -340,7 +339,6 @@ fn beams(time: Res<Time>, mut cmd: Commands, mut q: Query<(Entity, &mut Beam)>) 
     for (e, mut b) in &mut q { b.0 -= time.delta_secs(); if b.0 <= 0.0 { cmd.entity(e).despawn(); } }
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn weapons(mut ev: MessageReader<Fire>, mut bq: Query<&mut Beaver>, mut things: Query<(Entity, &mut Thing, &Transform)>, enemies: Query<(Entity, &Enemy)>, prog: Res<Prog>, geo: Res<Geo>, mut spn: Spawner) {
     for f in ev.read() {
         let Ok(mut b) = bq.get_mut(f.by) else { continue; };
@@ -441,7 +439,6 @@ fn thrown_hits(geo: Res<Geo>, time: Res<Time>, mut things: Query<(Entity, &mut T
 }
 
 // ---------------------------------------------------------------- projectiles, strikes, explosions
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn projectiles(time: Res<Time>, geo: Res<Geo>, mut cmd: Commands, mut q: Query<(Entity, &mut Proj, &mut Transform)>, enemies: Query<(Entity, &Enemy)>,
     mut things: Query<(Entity, &mut Thing, &Transform, &mut Velocity, &mut Sleeping), Without<Proj>>, mut bq: Query<&mut Beaver>, mut dam: ResMut<Dam>, mut raid: ResMut<RaidSt>) {
     let dt = time.delta_secs().min(0.05);
@@ -497,7 +494,6 @@ fn strikes(time: Res<Time>, raid: Res<RaidSt>, mut cmd: Commands, mut q: Query<(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn explosions(geo: Res<Geo>, prog: Res<Prog>, mut spn: Spawner, enemies: Query<(Entity, &Enemy)>, mut things: ThingsQ<()>, mut bq: Query<&mut Beaver>, mut dam: ResMut<Dam>, mut raid: ResMut<RaidSt>) {
     let list: Vec<Blast> = BLASTS.with(|q| q.borrow_mut().drain(..).collect());
     let mut rng = Rng((rnd() * 4e9) as u32);
@@ -577,7 +573,6 @@ fn score_kill(h: &Hit, air: bool, overkill: bool, k: Option<&Beaver>, times: &mu
     m
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_hits(geo: Res<Geo>, mut prog: ResMut<Prog>, mut raid: ResMut<RaidSt>, mut spn: Spawner, mut enemies: Query<(Entity, &mut Enemy)>, bq: Query<(Entity, &Beaver)>) {
     let list: Vec<Hit> = HITS.with(|q| q.borrow_mut().drain(..).collect());
     let now = geo.time;
@@ -608,7 +603,6 @@ fn apply_hits(geo: Res<Geo>, mut prog: ResMut<Prog>, mut raid: ResMut<RaidSt>, m
         spn.cmd.entity(h.e).despawn();
         if !e.c.drop.is_empty() { spn.thing(now, e.c.drop, c + Vec3::Y * 0.5, SpawnOpts { mult: m, ..default() }); }
         let at_pos = e.pos;
-        drop(e);
         // is the raid over? (bosses: the leader; mini raids: everyone in the group)
         let won = match &raid.run {
             Some(r) if r.kind != RaidKind::Mini => r.leader == h.e,
@@ -681,7 +675,6 @@ fn location_cleared(prog: &mut Prog, dam: &Dam) {
     bba_web::persist::request();
 }
 
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn raid_update(time: Res<Time>, geo: Res<Geo>, mut raid: ResMut<RaidSt>, mut prog: ResMut<Prog>, mut dam: ResMut<Dam>, mut spn: Spawner, mut enemies: Query<(Entity, &mut Enemy)>,
     mut tfs: Query<&mut Transform, Without<Enemy>>) {
     let dt = time.delta_secs();
@@ -690,12 +683,12 @@ fn raid_update(time: Res<Time>, geo: Res<Geo>, mut raid: ResMut<RaidSt>, mut pro
     RAID_BUSY.with(|b| b.set(raid.run.is_some()));
     let Some(r) = raid.run.as_mut() else { return; };
     r.time -= dt;
-    if r.time <= 0.0 { let r = raid.run.take().unwrap(); raid_fail(r, &mut dam, &mut spn, &mut enemies, geo.time); return; }
+    if r.time <= 0.0 { if let Some(r) = raid.run.take() { raid_fail(r, &mut dam, &mut spn, &mut enemies, geo.time); } return; }
     if let Ok(mut tf) = tfs.get_mut(r.top) { tf.rotate_y(dt * 2.0); tf.translation.y = 3.0 + (geo.time * 3.0).sin() * 0.2; }
     raid.ui_t -= dt;
     if raid.ui_t > 0.0 { return; }
     raid.ui_t = 0.1;
-    let r = raid.run.as_ref().unwrap();
+    let Some(r) = raid.run.as_ref() else { return; };
     let (hp, mx) = if r.boss { enemies.get(r.leader).map(|(_, e)| (e.hp.max(0.0), e.max_hp)).unwrap_or((0.0, 1.0)) }
         else { (r.list.iter().map(|x| enemies.get(*x).map(|(_, e)| if e.dead { 0.0 } else { e.hp.max(0.0) }).unwrap_or(0.0)).sum(), r.max_total) };
     let alive = r.list.iter().filter(|x| enemies.get(**x).map(|(_, e)| !e.dead).unwrap_or(false)).count();
@@ -743,7 +736,6 @@ fn spawn_base(side: f32) -> Vec3 {
 }
 
 /// waves: the taller the dam gets, the more (and the tougher) things come for it; a finished dam calls the boss
-#[allow(clippy::too_many_arguments)]
 fn waves(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<Prog>, mut ws: ResMut<WaveSt>, mut raid: ResMut<RaidSt>, mut spn: Spawner, foes: Query<&Enemy, With<WaveFoe>>) {
     let dt = time.delta_secs();
     let p = dam.progress();
@@ -781,7 +773,6 @@ fn waves(time: Res<Time>, geo: Res<Geo>, dam: Res<Dam>, prog: Res<Prog>, mut ws:
     toast(&format!("<b>wave {}</b>: {} × {} coming for your dam!", ws.n, n, names.join(" / ")), true, 3000);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn ritual_check(geo: Res<Geo>, mut raid: ResMut<RaidSt>, mut spn: Spawner, mut things: Query<(Entity, &Thing, &Transform, &mut Velocity)>, mut bq: Query<&mut Beaver>,
     mut cool: Local<Vec<(Entity, f32)>>) {
     let now = geo.time;
@@ -819,7 +810,6 @@ fn raft(prog: Res<Prog>, geo: Res<Geo>, mut spn: Spawner, mut q: Query<&mut Tran
 }
 fn raft_model() -> Model { crate::models::raft() }
 
-#[allow(clippy::too_many_arguments)]
 fn travel(time: Res<Time>, geo: Res<Geo>, mut ts: ResMut<TravelSt>, mut uses: MessageReader<Use>, rafts: Query<(), With<RaftC>>, mut bq: Query<(Entity, &mut Beaver)>,
     things: Query<&Thing>, mut prog: ResMut<Prog>, mut load: MessageWriter<LoadLevel>, mut spn: Spawner) {
     for u in uses.read() {
@@ -843,7 +833,7 @@ fn travel(time: Res<Time>, geo: Res<Geo>, mut ts: ResMut<TravelSt>, mut uses: Me
     if ts.restore_in > 0 {
         ts.restore_in -= 1;
         if ts.restore_in == 0 {
-            let carry: Vec<(Entity, Stash)> = ts.carry.drain(..).collect();
+            let carry: Vec<(Entity, Stash)> = std::mem::take(&mut ts.carry);
             for (be, st) in carry {
                 if let Ok((_, mut b)) = bq.get_mut(be) { let e = spn.thing(geo.time, st.key, b.eye() + b.look_dir() * 0.9, st.opts(Some(be))); b.held = Some(e); }
             }
@@ -897,28 +887,22 @@ fn anim_enemies(time: Res<Time>, geo: Res<Geo>, mut q: Query<&mut Enemy>, mut tf
 }
 
 // ---------------------------------------------------------------- test hooks
-#[allow(clippy::too_many_arguments)]
-fn debug3(mut ev: MessageReader<UiCmd>, geo: Res<Geo>, mut raid: ResMut<RaidSt>, mut spn: Spawner, mut prog: ResMut<Prog>, mut enemies: Query<(Entity, &mut Enemy)>,
+fn debug3(mut ev: MessageReader<crate::cmd::GameCmd>, geo: Res<Geo>, mut raid: ResMut<RaidSt>, mut spn: Spawner, mut prog: ResMut<Prog>, mut enemies: Query<(Entity, &mut Enemy)>,
     projs: Query<&Proj>, mut load: MessageWriter<LoadLevel>, mut ws: ResMut<WaveSt>) {
-    let f = |a: &[&str], i: usize| -> f32 { a.get(i).and_then(|s| s.parse().ok()).unwrap_or(0.0) };
+    use crate::cmd::GameCmd as G;
     for c in ev.read() {
-        let a: Vec<&str> = c.arg.split_whitespace().collect();
-        match c.cmd.as_str() {
-            // raid mini|boss: start a raid as if the lure/item was dropped on the rock
-            "raid" => if raid.run.is_none() { let k = match a.first() { Some(&"boss") => RaidKind::Boss, Some(&"quest") => RaidKind::Quest, _ => RaidKind::Mini }; start_raid(&mut raid, &mut spn, &geo, k); },
-            // enemy key x z
-            "enemy" => if let Some(k) = a.first() && ETYPES.iter().any(|e| e.key == *k) { spawn_enemy(&mut spn, &geo, k, Vec3::new(f(&a, 1), 0.0, f(&a, 2))); },
-            // hurt all enemies by n
-            "hurtall" => for (ee, en) in &enemies { if !en.dead { hit_enemy(Hit { e: ee, dmg: f(&a, 0), how: "melee", by: None, dist: 0.0, knock: Vec3::ZERO }); } },
-            // raidtime s: set the raid timer
-            "raidtime" => if let Some(r) = raid.run.as_mut() { r.time = f(&a, 0); },
-            "freeze" => for (_, mut en) in &mut enemies { en.immortal = f(&a, 0); },
-            "loc" => { set_loc(f(&a, 0) as usize); prog.quest = Quest::default(); prog.cleared = a.get(1) == Some(&"cleared"); load.write(LoadLevel); }
-            "cleared" => { prog.cleared = true; }
-            // wave: send the next wave now
-            "wave" => ws.t = 0.0,
-            "boom" => boom(Vec3::new(f(&a, 0), f(&a, 1), f(&a, 2)), f(&a, 3).max(1.0), f(&a, 4), a.get(5) != Some(&"e"), None),
-            "state3" => {
+        match *c {
+            G::Raid(k) => if raid.run.is_none() { start_raid(&mut raid, &mut spn, &geo, k); },
+            G::Enemy { key, x, z } => { spawn_enemy(&mut spn, &geo, key, Vec3::new(x, 0.0, z)); }
+            G::HurtAll(n) => for (ee, en) in &enemies { if !en.dead { hit_enemy(Hit { e: ee, dmg: n, how: "melee", by: None, dist: 0.0, knock: Vec3::ZERO }); } },
+            G::RaidTime(t) => if let Some(r) = raid.run.as_mut() { r.time = t; },
+            G::Freeze(t) => for (_, mut en) in &mut enemies { en.immortal = t; },
+            G::Loc { i, cleared } => { set_loc(i); prog.quest = Quest::default(); prog.cleared = cleared; load.write(LoadLevel); }
+            G::Cleared => prog.cleared = true,
+            // send the next wave now
+            G::Wave => ws.t = 0.0,
+            G::Boom { at, r, dmg, player } => boom(at, r, dmg, player, None),
+            G::State3 => {
                 let s = json!({
                     "enemies": enemies.iter().map(|(_, e)| json!({ "key": e.c.key, "p": [e.pos.x, e.pos.y, e.pos.z], "hp": e.hp, "max": e.max_hp, "phase": e.phase, "dead": e.dead, "imm": e.immortal })).collect::<Vec<_>>(),
                     "raid": raid.run.as_ref().map(|r| json!({ "boss": r.boss, "kind": format!("{:?}", r.kind), "time": r.time, "lost": r.lost, "n": r.list.len(), "name": r.name })),

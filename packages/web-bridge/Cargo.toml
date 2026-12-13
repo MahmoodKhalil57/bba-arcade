@@ -7,10 +7,13 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-bevy = { workspace = true, features = ["bevy_window", "bevy_log"] }
+bevy = { workspace = true, features = ["bevy_window", "bevy_log", "bevy_state"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 web-sys = { workspace = true, features = ["Storage", "Element"] }
+
+[lints]
+workspace = true

@@ -32,6 +32,28 @@ bba-ui = { path = "packages/ui" }
 bba-synth = { path = "packages/synth" }
 bba-input = { path = "packages/input" }
 
+# Lints for every crate (each opts in with `[lints] workspace = true`). Clippy's default set plus the stricter
+# lints that catch real bugs; the noisy style lints stay off. `node check.mjs` turns warnings into errors.
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+# Bevy systems take many parameters and complex queries by design
+too_many_arguments = "allow"
+type_complexity = "allow"
+float_cmp = "warn"
+unwrap_used = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+redundant_clone = "warn"
+needless_pass_by_ref_mut = "warn"
+match_same_arms = "warn"
+cast_possible_wrap = "warn"
+manual_let_else = "warn"
+
 [profile.release]
 opt-level = "s"
 lto = "thin"
@@ -42,7 +64,8 @@ strip = "debuginfo"
 opt-level = 2
 
 # the publish/dev profile: engine dependencies fully optimized once, our own crates (games + packages) compiled
-# lightly and incrementally so an edit rebuilds in seconds
+# lightly and incrementally so an edit rebuilds in seconds. Our crates keep debug assertions (`debug_assert!` and
+# the games' invariant checks) for local builds and tests; `node publish.mjs` builds them without (build.mjs `checks`).
 [profile.fast]
 inherits = "release"
 opt-level = 2
@@ -55,43 +78,54 @@ strip = "symbols"
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-core]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-lowpoly]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-juice]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-web]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-net]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-nature]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-app]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-ui]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-synth]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true
 [profile.fast.package.bba-input]
 opt-level = 1
 codegen-units = 256
 incremental = true
+debug-assertions = true

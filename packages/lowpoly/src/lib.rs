@@ -34,7 +34,7 @@ fn key(s: Shape) -> String { match s {
 pub fn build_shape(s: Shape) -> Mesh {
     match s {
         Shape::Sphere(r, w, h) => flat(Sphere::new(r).mesh().uv(w, h)),
-        Shape::Ico(r) => flat(Sphere::new(r).mesh().ico(0).unwrap()),
+        Shape::Ico(r) => flat(Sphere::new(r).mesh().ico(0).expect("an icosphere with no subdivisions always builds")),
         Shape::Box(x, y, z) => Cuboid::new(x, y, z).mesh().build(),
         Shape::Cyl(rt, rb, h, n) => flat(ConicalFrustum { radius_top: rt.max(0.001), radius_bottom: rb, height: h }.mesh().resolution(n).build()),
         Shape::Cone(r, h, n) => flat(Cone { radius: r, height: h }.mesh().resolution(n).build()),

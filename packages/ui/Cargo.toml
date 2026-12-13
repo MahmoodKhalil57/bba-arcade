@@ -7,8 +7,11 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-bevy = { workspace = true, features = ["bevy_ui", "bevy_ui_render", "bevy_text", "bevy_window", "bevy_render", "bevy_asset", "bevy_camera", "bevy_shader"] }
+bevy = { workspace = true, features = ["bevy_ui", "bevy_ui_render", "bevy_text", "bevy_window", "bevy_render", "bevy_asset", "bevy_camera", "bevy_shader", "bevy_state"] }
 serde_json.workspace = true
 bba-core.workspace = true
 bba-web.workspace = true
 bba-input.workspace = true
+
+[lints]
+workspace = true

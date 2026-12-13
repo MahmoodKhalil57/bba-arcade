@@ -1,6 +1,6 @@
 //! Widgets: buttons, text fields, sliders, bars, scrolling panels. All hit-testing is done here (no picking backend
 //! needed), menus can be driven by tests with the `press <id>`, `type <id> <text>` and `slide <id> <value>` commands
-//! (see [`bba_web::command`]), and the `ui` command answers with an event
+//! ([`UiTest`], parsed from [`bba_web::command`]s), and the `ui` command answers with an event
 //! `ui` = `{ texts: [every visible text], buttons: [{ id, on }], fields: [{ id, value }], sliders: [{ id, value }] }`.
 use crate::{Face, Theme};
 use bba_web::{Shell, UiCmd};
@@ -9,6 +9,34 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::ui::UiGlobalTransform;
 use bevy::window::PrimaryWindow;
+
+/// what tests can ask of the UI, parsed once from the page's text commands
+#[derive(Message, Clone, Debug, PartialEq)]
+pub enum UiTest {
+    /// `press <id>`: press a button (if it is enabled)
+    Press(String),
+    /// `slide <id> <value>`: move a slider
+    Slide(String, f32),
+    /// `type <id> <text>`: fill a text field
+    Type(String, String),
+    /// `ui`: answer with the `ui` event
+    Dump,
+    /// `pause 1|0`: open / close the pause menu
+    Pause(bool),
+}
+impl UiTest {
+    /// `None`: not a UI command; `Some(Err)`: a UI command with bad arguments
+    pub fn parse(cmd: &str, arg: &str) -> Option<Result<UiTest, String>> {
+        Some(match cmd {
+            "press" => Ok(UiTest::Press(arg.trim().into())),
+            "slide" => arg.split_once(' ').and_then(|(id, v)| Some(UiTest::Slide(id.into(), v.trim().parse().ok()?))).ok_or(format!("slide: expected `<id> <number>`, got {arg:?}")),
+            "type" => { let (id, text) = arg.split_once(' ').unwrap_or((arg, "")); Ok(UiTest::Type(id.into(), text.into())) }
+            "ui" => Ok(UiTest::Dump),
+            "pause" => match arg.trim() { "1" => Ok(UiTest::Pause(true)), "0" => Ok(UiTest::Pause(false)), _ => Err(format!("pause: 1 or 0, got {arg:?}")) },
+            _ => return None,
+        })
+    }
+}
 
 /// a button was pressed (by mouse, by Enter in its field's form, or by the `press` command)
 #[derive(Message, Clone, Debug)]
@@ -83,8 +111,8 @@ pub struct Scroll;
 pub struct WidgetsPlugin;
 impl Plugin for WidgetsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<Clicked>().add_message::<Submitted>().add_message::<Slid>()
-            .add_systems(PreUpdate, (pointer, sliders, commands).after(bba_web::BusSet).after(bba_input::RebindSet))
+        app.add_message::<Clicked>().add_message::<Submitted>().add_message::<Slid>().add_message::<UiTest>()
+            .add_systems(PreUpdate, (parse, (pointer, sliders, commands).after(bba_input::RebindSet)).chain().after(bba_web::BusSet))
             .add_systems(Last, dump)
             .add_systems(Update, (typing, looks, bars, rings, field_text, slider_look, scroll));
     }
@@ -143,7 +171,6 @@ fn hit(node: &ComputedNode, tf: &UiGlobalTransform, vis: &InheritedVisibility, p
 #[derive(Default)]
 struct Down(Option<Entity>);
 
-#[allow(clippy::type_complexity)]
 fn pointer(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<PrimaryWindow>>, shell: Res<Shell>,
     btns: Query<(Entity, &Btn, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, Has<Disabled>)>,
     mut fields: Query<(Entity, &mut TextField, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
@@ -163,7 +190,6 @@ fn pointer(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<Primar
 }
 
 /// drag a slider (a click on its track jumps there)
-#[allow(clippy::type_complexity)]
 fn sliders(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<PrimaryWindow>>, shell: Res<Shell>,
     mut q: Query<(Entity, &mut Slider, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
     modal: Query<(Entity, &InheritedVisibility), With<Modal>>, up: Query<&ChildOf>, mut drag: Local<Option<Entity>>, mut out: MessageWriter<Slid>) {
@@ -199,20 +225,24 @@ fn scroll(mut wheel: MessageReader<MouseWheel>, win: Query<&Window, With<Primary
     }
 }
 
-/// `press <id>`: press a button; `type <id> <text>`: fill a text field; `slide <id> <value>`: move a slider
-fn commands(mut ev: MessageReader<UiCmd>, btns: Query<(&Btn, Has<Disabled>)>, mut fields: Query<&mut TextField>, mut sliders: Query<&mut Slider>,
+fn parse(mut ev: MessageReader<UiCmd>, mut out: MessageWriter<UiTest>) {
+    for c in ev.read() {
+        match UiTest::parse(&c.cmd, &c.arg) {
+            Some(Ok(t)) => { out.write(t); }
+            Some(Err(e)) => { warn!("{e}"); bba_web::event("cmd_error", &serde_json::json!(e).to_string()); }
+            None => {}
+        }
+    }
+}
+
+fn commands(mut ev: MessageReader<UiTest>, btns: Query<(&Btn, Has<Disabled>)>, mut fields: Query<&mut TextField>, mut sliders: Query<&mut Slider>,
     mut out: MessageWriter<Clicked>, mut slid: MessageWriter<Slid>) {
     for c in ev.read() {
-        match c.cmd.as_str() {
-            "press" => if btns.iter().any(|(b, dis)| b.id == c.arg && !dis) { out.write(Clicked(c.arg.clone())); },
-            "slide" => if let Some((id, v)) = c.arg.split_once(' ') && let Ok(v) = v.trim().parse::<f32>() {
-                for mut s in &mut sliders { if s.id == id { let v = s.snap(v); s.value = v; slid.write(Slid(s.id.clone(), v)); } }
-            },
-            "type" => {
-                let (id, text) = c.arg.split_once(' ').unwrap_or((c.arg.as_str(), ""));
-                for mut f in &mut fields { if f.id == id { f.value = clean(text, &f); } }
-            }
-            _ => {}
+        match c {
+            UiTest::Press(id) => if btns.iter().any(|(b, dis)| b.id == *id && !dis) { out.write(Clicked(id.clone())); },
+            UiTest::Slide(id, v) => for mut s in &mut sliders { if s.id == *id { let v = s.snap(*v); s.value = v; slid.write(Slid(s.id.clone(), v)); } },
+            UiTest::Type(id, text) => for mut f in &mut fields { if f.id == *id { f.value = clean(text, &f); } },
+            UiTest::Dump | UiTest::Pause(_) => {}
         }
     }
 }
@@ -257,7 +287,6 @@ fn field_text(time: Res<Time>, theme: Res<Theme>, fields: Query<(&TextField, &Ch
     }
 }
 
-#[allow(clippy::type_complexity)]
 fn looks(theme: Res<Theme>, win: Query<&Window, With<PrimaryWindow>>,
     mut q: Query<(&Btn, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, Has<Disabled>, &mut BackgroundColor, &mut BorderColor, &Children)>,
     mut txt: Query<&mut TextColor>, mut fields: Query<(&TextField, &mut BorderColor), (Changed<TextField>, Without<Btn>)>) {
@@ -301,12 +330,10 @@ fn rings(mut q: Query<(&Ring, &mut Node), Changed<Ring>>) {
 }
 
 /// the `ui` command: what's on screen, as text (for tests)
-#[allow(clippy::type_complexity)]
-#[allow(clippy::too_many_arguments)]
-fn dump(mut ev: MessageReader<UiCmd>, rich: Query<(&Children, &ComputedNode, &InheritedVisibility), With<crate::Rich>>, spans: Query<&TextSpan>,
+fn dump(mut ev: MessageReader<UiTest>, rich: Query<(&Children, &ComputedNode, &InheritedVisibility), With<crate::Rich>>, spans: Query<&TextSpan>,
     texts: Query<(&Text, &ComputedNode, &InheritedVisibility), Without<crate::Rich>>,
     btns: Query<(&Btn, &ComputedNode, &InheritedVisibility, Has<Disabled>)>, fields: Query<&TextField>, sliders: Query<(&Slider, &ComputedNode, &InheritedVisibility)>) {
-    if !ev.read().any(|c| c.cmd == "ui") { return; }
+    if !ev.read().any(|c| *c == UiTest::Dump) { return; }
     let shown = |n: &ComputedNode, v: &InheritedVisibility| v.get() && n.size().x > 0.0;
     // rich text as drawn (key hints resolved), not as written
     let mut out: Vec<String> = rich.iter().filter(|(_, n, v)| shown(n, v)).map(|(k, _, _)| k.iter().filter_map(|s| spans.get(s).ok()).map(|s| s.0.as_str()).collect::<String>()).collect();

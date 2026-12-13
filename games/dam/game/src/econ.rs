@@ -21,11 +21,12 @@ pub const FUR: usize = 2;
 pub const POWER: usize = 3;
 pub const CLOVER: usize = 4;
 
-#[derive(Resource, Default)]
+#[derive(Resource, Default, Reflect)]
+#[reflect(Resource)]
 pub struct Prog { pub coins: f32, pub up: [u32; 5], pub quest: Quest, pub cleared: bool, pub sold: u32,
     /// phase 3: stats for the victory screen
     pub kills: u32, pub bosses: u32, pub play_t: f32, pub victory: bool }
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Reflect)]
 pub struct Quest { pub talked: bool, pub prog: u32, pub done: bool,
     /// the quest's mid-tier boss is beaten / the quest-giver has handed over the reward
     pub beat: bool, pub paid: bool }
@@ -43,7 +44,7 @@ pub fn total_score(dam: &Dam) -> f32 { (0..5).map(|i| if i == loc_idx() { dam.be
 fn fmt(n: f32) -> String {
     let s = (n.round() as i64).to_string();
     let mut out = String::new();
-    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 && c != '-' { out.push(','); } out.push(c); }
+    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i).is_multiple_of(3) && c != '-' { out.push(','); } out.push(c); }
     out
 }
 
@@ -279,7 +280,6 @@ fn gull_model() -> Model {
 }
 
 // ---------------------------------------------------------------- level build
-#[allow(clippy::too_many_arguments)]
 fn build_level(mut ev: MessageReader<LoadLevel>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,
     mut wheel: ResMut<WheelSt>, prog: Res<Prog>, net: Res<crate::net::Net>) {
     if ev.read().count() == 0 { return; }
@@ -506,7 +506,6 @@ fn complete_quest(n: &mut NpcC, prog: &mut Prog, _spn: &mut Spawner, _now: f32, 
 }
 
 // ---------------------------------------------------------------- E on NPCs, stumps, the wheel
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn use_things(mut ev: MessageReader<Use>, mut prog: ResMut<Prog>, dam: Res<Dam>, geo: Res<Geo>, mut sp: Spawner, mut npcs: Query<&mut NpcC>, inter: Query<&Interact>,
     mut wheel: ResMut<WheelSt>, mut bq: Query<&mut Beaver>, mut things: Query<(Entity, &mut Thing, &Transform, &mut Velocity, &mut CollisionGroups)>, mut muds: Query<&mut MudPatch>) {
     let now = geo.time;
@@ -574,7 +573,6 @@ fn use_things(mut ev: MessageReader<Use>, mut prog: ResMut<Prog>, dam: Res<Dam>,
 }
 
 // ---------------------------------------------------------------- cheek pouches (keys 1-5)
-#[allow(clippy::type_complexity)]
 fn pockets(mut ev: MessageReader<PocketKey>, prog: Res<Prog>, geo: Res<Geo>, mut sp: Spawner, mut bq: Query<&mut Beaver>, things: Query<&Thing>) {
     for k in ev.read() {
         let Ok(mut b) = bq.get_mut(k.by) else { continue; };
@@ -601,7 +599,6 @@ fn pockets(mut ev: MessageReader<PocketKey>, prog: Res<Prog>, geo: Res<Geo>, mut
 }
 
 // ---------------------------------------------------------------- slaps: bushes drop berries, gulls get swatted
-#[allow(clippy::type_complexity)]
 fn slaps(mut ev: MessageReader<Slap>, geo: Res<Geo>, mut prog: ResMut<Prog>, mut sp: Spawner, mut bushes: Query<&mut Bush>, mut vis: Query<&mut Visibility>,
     mut gulls: Query<(Entity, &mut Gull)>, mut carried: Query<&mut Velocity, With<Thing>>) {
     for s in ev.read() {
@@ -626,7 +623,6 @@ fn hit_gull(e: Entity, g: &mut Gull, cmd: &mut Commands, prog: &mut Prog, carrie
 }
 
 // ---------------------------------------------------------------- per-thing: selling, quest items, cooking, drip shimmer, bottles, crates
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn feed_cook(time: Res<Time>, geo: Res<Geo>, mut prog: ResMut<Prog>, mut sp: Spawner, mut npcs: Query<&mut NpcC>,
     mut q: Query<(Entity, &mut Thing, &Transform, &mut Velocity)>, bq: Query<&Beaver>, tossed: Query<Entity, With<Tossed>>) {
     let dt = time.delta_secs(); let now = geo.time; let li = loc_idx();
@@ -752,7 +748,6 @@ fn bushes(time: Res<Time>, mut q: Query<&mut Bush>, mut vis: Query<&mut Visibili
 }
 
 // ---------------------------------------------------------------- gulls
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn gulls(time: Res<Time>, geo: Res<Geo>, mut gt: ResMut<GullT>, mut prog: ResMut<Prog>, mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>,
     mut gq: Query<(Entity, &mut Gull, &mut Transform), Without<Thing>>, mut things: Query<(Entity, &Thing, &mut Transform, &mut Velocity), Without<Gull>>,
     bq: Query<&Beaver>, mut wings: Query<&mut Transform, (Without<Gull>, Without<Thing>)>, mut load: MessageReader<LoadLevel>) {

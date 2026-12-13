@@ -11,3 +11,6 @@ bevy = { workspace = true, features = ["bevy_color"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys.workspace = true
+
+[lints]
+workspace = true

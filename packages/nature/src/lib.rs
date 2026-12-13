@@ -149,11 +149,11 @@ pub fn grass_chunks(span: f32, nc: usize, tries: usize, seed: u32, place: impl F
     for cj in 0..nc { for ci in 0..nc {
         let (mut pos, mut col, mut uv, mut nrm) = (vec![], vec![], vec![], vec![]);
         for _ in 0..tries {
-            let x = -span / 2.0 + (ci as f32 + r.next()) * cs; let z = -span / 2.0 + (cj as f32 + r.next()) * cs;
+            let x = -span / 2.0 + (ci as f32 + r.unit()) * cs; let z = -span / 2.0 + (cj as f32 + r.unit()) * cs;
             let Some((h, ground)) = place(x, z) else { continue; };
             for _ in 0..3 {
                 let (bx, bz) = (x + r.range(-0.25, 0.25), z + r.range(-0.25, 0.25));
-                let yaw = r.range(0.0, 6.283); let w = r.range(0.03, 0.055); let ht = r.range(0.22, 0.45);
+                let yaw = r.range(0.0, std::f32::consts::TAU); let w = r.range(0.03, 0.055); let ht = r.range(0.22, 0.45);
                 let (s, c) = yaw.sin_cos(); let lean = r.range(-0.12, 0.12);
                 let y = h - 0.03;
                 pos.extend_from_slice(&[[bx - c * w, y, bz + s * w], [bx + c * w, y, bz - s * w], [bx + lean * s, y + ht, bz + lean * c]]);
