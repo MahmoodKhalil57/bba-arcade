@@ -2,7 +2,7 @@
 //! the result to the eye position, roll and field of view.
 //!
 //! ```ignore
-//! let out = feel.step(dt, &CamIn { moving, ground, swim, dive, sprint, vy, vel, yaw, hurt, time, fov: 65.0 + sprint_bonus });
+//! let out = feel.step(dt, &CamIn { moving, ground, swim, dive, sprint, vy, vel, yaw, hurt, time, fov: 65.0 + sprint_bonus, calm });
 //! cam.translation = eye + out.offset; cam.rotation = view * Quat::from_rotation_z(out.roll); fov = out.fov;
 //! ```
 use bba_core::*;
@@ -21,6 +21,8 @@ pub struct CamIn {
     pub time: f32,
     /// the field of view to ease toward (degrees)
     pub fov: f32,
+    /// no bob, landing dip, lean or rattle (the player turned camera motion off); diving still lowers the eye
+    pub calm: bool,
 }
 /// offset to add to the eye, camera roll (radians), eased field of view (degrees)
 pub struct CamOut { pub offset: Vec3, pub roll: f32, pub fov: f32 }
@@ -44,6 +46,7 @@ impl CamFeel {
         self.dive_k = lerp(self.dive_k, if i.dive { 1.0 } else { 0.0 }, exp_k(dt, 4.0));
         let swim_bob = (i.time * 2.2).sin() * 0.06 * self.swim_k;
         self.fov = lerp(self.fov, i.fov, exp_k(dt, 6.0));
+        if i.calm { return CamOut { offset: Vec3::Y * -0.65 * self.dive_k, roll: 0.0, fov: self.fov }; }
         CamOut { offset: Vec3::Y * (bob_y + self.land + swim_bob - 0.65 * self.dive_k) + side * bob_x, roll: self.roll, fov: self.fov }
     }
 }

@@ -6,7 +6,7 @@ use bba_ui::arc::{Arc, ArcProgress};
 use bba_ui::fx::ScreenFx;
 use bba_ui::widgets::{Bar, BtnLook, Clicked, Ring};
 use bba_ui::{Face, FrameStats, Rich, Theme, hex};
-use bba_web::{GameEvent, Hud, Shell, View, command, persist, sfx_me, toast_me};
+use bba_web::{GameEvent, Hud, Settings, Shell, View, command, persist, sfx_me, toast_me};
 use bevy::prelude::*;
 use bevy::render::view::ColorGrading;
 use bevy::ui::UiTransform;
@@ -182,7 +182,7 @@ fn show(mode: Res<Mode>, shell: Res<Shell>, hud: Res<Hud>, memo: Res<HudMemo>, m
             Part::Gnaw => hud.f("gnaw") >= 0.0 && h.get("gnaw").is_some(),
             Part::Charge => hud.f("charge") > 0.0,
             Part::Dead => hud.b("alive") == Some(false),
-            Part::Hint => !shell.locked && !memo.victory,
+            Part::Hint => !shell.locked && !shell.paused && !memo.victory,
             Part::Room => room_on,
             Part::Victory => memo.victory,
         };
@@ -200,11 +200,11 @@ fn fmt(n: f32) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stats(hud: Res<Hud>, frames: Res<FrameStats>, mut memo: ResMut<HudMemo>, mut slots: Query<(&Slot, &mut Rich)>, mut bars: Query<(&BarK, &mut Bar)>, time: Res<Time>, mode: Res<Mode>) {
+fn stats(hud: Res<Hud>, set: Res<Settings>, frames: Res<FrameStats>, mut memo: ResMut<HudMemo>, mut slots: Query<(&Slot, &mut Rich)>, mut bars: Query<(&BarK, &mut Bar)>, time: Res<Time>, mode: Res<Mode>) {
     memo.fps_t -= time.delta_secs();
     let fps_tick = memo.fps_t <= 0.0;
     if fps_tick { memo.fps_t = 1.0; }
-    if !hud.fresh && !fps_tick { return; }
+    if !hud.fresh && !fps_tick && !set.is_changed() { return; }
     let h = &hud.data;
     let wave = &h["wave"];
     let d = &h["dam"];
@@ -215,6 +215,7 @@ fn stats(hud: Res<Hud>, frames: Res<FrameStats>, mut memo: ResMut<HudMemo>, mut 
             Slot::Total => format!("Best Dam total: <b>{}</b>", fmt(hud.f("total"))),
             Slot::Goal => goal_line(d, wave),
             Slot::Info => info_line(d, h),
+            Slot::Rend if !set.show_fps => String::new(),
             Slot::Rend => format!("{} · {:.0} fps", if bba_web::backend() == "webgpu" { "WebGPU" } else if bba_web::backend() == "webgl2" { "WebGL2" } else { "native" }, frames.fps),
             Slot::Quest => hud.s("quest").into(),
             Slot::Held => hud.s("held").into(),

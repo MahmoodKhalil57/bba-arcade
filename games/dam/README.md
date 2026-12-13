@@ -20,7 +20,8 @@ The whole game, including its title screen, co-op menu, HUD and sounds, is writt
 - **Tail slam.** Left click with empty paws slams the tail into a strip directly behind the beaver.
 - **Saving.** Autosaves every 10 s to the browser (localStorage); the title screen offers **Continue**.
 - **Co-op.** On the title screen, **Host co-op** opens a room and shows a code; friends type it and press **Join** (or open the game with `?room=CODE`). The handshake goes over the public relay by default, or the arcade's signal worker when one is configured (see the root README). The host runs the world; guests move locally and send their actions.
-- **Graphics.** Water, sky and grass come from `bba-nature` (WESL shaders in `packages/nature/src/shaders/`). URL switches: `?gl=1` / `?gpu=1` force a renderer, `?noshadow=1` and `?nobloom=1` lighten the load on weak machines.
+- **Graphics.** Water, sky and grass come from `bba-nature` (WESL shaders in `packages/nature/src/shaders/`). URL switches: `?gl=1` / `?gpu=1` force a renderer.
+- **Pause and settings.** **Esc** pauses (a solo world stops; a co-op world keeps going) and offers Resume, Settings and Save & quit to title. Settings (also on the title screen): fullscreen, field of view, shadows and bloom (turn them off on weak machines), the FPS readout, camera bob and shake, volume, mouse sensitivity, invert Y, and every key. Prompts show the keys you bound.
 - **First visit on WebGL2** freezes for 20 to 30 s while the browser compiles every shader (the page says so). Chrome caches them, so later visits start in about 5 s. WebGPU compiles in the background and doesn't freeze.
 
 | Loop | Command (from the repo root) | Edit to playing |
@@ -32,5 +33,5 @@ The whole game, including its title screen, co-op menu, HUD and sounds, is writt
 
 The first build of each renderer compiles Bevy once (about 5 minutes); after that only the changed crates rebuild. URL switches: `?play=1` skips the title screen (continuing a save if there is one), `?room=CODE` fills in the join code.
 
-**Tests.** The page exposes `BBATEST`: `cmd(name, arg)` runs a debug command (`state`, `tp`, `aim`, `spawn`, `press <button>`, `type <field> <text>`, `ui`...); `EV` holds the last payload of every event, `H` the HUD state, `CAMV` the camera, `mode` title or play.
+**Tests.** The page exposes `BBATEST`: `cmd(name, arg)` runs a debug command (`state`, `tp`, `aim`, `spawn`, `press <button>`, `slide <slider> <value>`, `type <field> <text>`, `pause 1|0`, `setting <name> <value>`, `lock 1|0`, `ui`...); `EV` holds the last payload of every event, `H` the HUD state, `CAMV` the camera, `mode` title or play.
 

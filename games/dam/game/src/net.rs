@@ -75,11 +75,17 @@ fn status(net: &Net) {
     event("net", &json!({ "role": format!("{:?}", net.role), "id": net.my_id, "peers": net.peers.iter().map(|p| p.name.clone()).collect::<Vec<_>>(), "ok": net.role != Role::Guest || net.welcomed }).to_string());
 }
 
+/// a co-op world keeps running while the pause menu is open
+fn online(net: Res<Net>, mut shell: ResMut<Shell>) {
+    let on = net.role != Role::Solo;
+    if shell.online != on { shell.online = on; }
+}
+
 pub struct NetPlugin;
 impl Plugin for NetPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Net>()
-            .add_systems(Update, (commands, poll).chain().before(LevelSet).before(PlayerSet))
+            .add_systems(Update, ((commands, poll).chain(), online).before(LevelSet).before(PlayerSet))
             .add_systems(Update, (apply_trees, apply_snap, bba_net::smooth, puppets, hold_local, send_out, name_tags).chain().after(PlayerSet).after(crate::combat::CombatSet));
     }
 }

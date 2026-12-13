@@ -4,9 +4,10 @@ Reusable crates every arcade game builds on. Each is a normal Rust library in th
 
 | Crate | Folder | What it gives you |
 | --- | --- | --- |
-| `bba-app` | `app/` | One call to start a game: window bound to the page canvas, Rapier at a fixed 60 Hz, and the bus, UI, synth and juice plugins. |
-| `bba-web` | `web-bridge/` | The platform layer. Game code calls plain functions (`toast`, `sfx_at`, `float_text`, `event`, `say`, `labels`, `hud`, `view`, `capture`). They arrive as Bevy messages and resources, so the browser and desktop builds behave the same. Also commands in (`UiCmd`), co-op echo of effects (`echo`), and key-value saves (`persist`: localStorage or JSON files). |
-| `bba-ui` | `ui/` | Game UI in Bevy, no HTML. A theme with embedded fonts (Lilita One, Nunito; OFL), HTML-flavoured rich text (`<kbd>E</kbd>Grab <b>log</b>`), panels, bars, buttons, text fields, progress arcs (a small UI shader), toasts, floating numbers, world-space labels, speech bubbles, name tags, and fades/flashes/tints. Tests drive menus with the `press`, `type` and `ui` commands. |
+| `bba-app` | `app/` | One call to start a game: window bound to the page canvas, Rapier at a fixed 60 Hz, and the bus, input, UI, synth and juice plugins. It also applies the shadow and bloom settings. |
+| `bba-web` | `web-bridge/` | The platform layer. Game code calls plain functions (`toast`, `sfx_at`, `float_text`, `event`, `say`, `labels`, `hud`, `view`, `capture`). They arrive as Bevy messages and resources, so the browser and desktop builds behave the same. Also commands in (`UiCmd`), co-op echo of effects (`echo`), key-value saves (`persist`: localStorage or JSON files), and the player's `Settings` (volume, mouse sensitivity, field of view, shadows, bloom...), saved between visits. |
+| `bba-input` | `input/` | Named, rebindable controls. Games ask for actions (`c.just_pressed("jump")`), never keys. Two bindings per control (keys or mouse buttons), saved per game. |
+| `bba-ui` | `ui/` | Game UI in Bevy, no HTML. A theme with embedded fonts (Lilita One, Nunito; OFL), HTML-flavoured rich text (`<kbd>@grab</kbd>Grab <b>log</b>`: `@grab` shows whatever key is bound to `grab`), panels, bars, buttons, sliders, text fields, progress arcs (a small UI shader), toasts, floating numbers, world-space labels, speech bubbles, name tags, and fades/flashes/tints. Also the pause menu every game gets: Esc opens Resume / Settings / the game's quit button, and Settings has Display, Audio and Controls tabs (rebinding included). Tests drive menus with the `press`, `slide`, `type`, `pause` and `ui` commands. |
 | `bba-synth` | `synth/` | Sound with no audio files. Each sound is a few lines of tones and filtered noise, played through WebAudio from Rust, with pitch pools, cooldowns, distance falloff, stereo panning, a reverb room and an underwater filter. |
 | `bba-net` | `net/` | Browser-to-browser co-op over WebRTC (matchbox). It has reliable and unreliable channels, room codes (`rooms::host` / `rooms::join`) over a public MQTT relay (`relay`, no server needed) or the signal worker, and smoothing for networked transforms. |
 | `bba-juice` | `juice/` | Game feel: pop-in, squash-and-stretch, particle bursts, explosions, camera shake, and a first-person camera feel (head bob, landing dip, lean, FOV kick). |
@@ -22,23 +23,26 @@ Not Rust crates:
 ## A minimal game
 
 ```rust
+use bba_input::{Control, Controls, key};
 use bba_synth::{Sound, Wave};
 use bevy::prelude::*;
 
 const SOUNDS: &[Sound] = &[Sound::new("coin", |v| v.tone(880.0, 0.1, Wave::Triangle, 0.1))];
+const CONTROLS: &[Control] = &[Control::new("jump", "Jump", &[key(KeyCode::Space)])];
 
 fn main() {
-    bba_app::ArcadeApp { title: "My Game", clear: 0x87ceeb, gravity: -9.81, sounds: SOUNDS }
+    bba_app::ArcadeApp { title: "My Game", clear: 0x87ceeb, gravity: -9.81, sounds: SOUNDS, controls: CONTROLS }
         .build()
         .add_systems(Startup, |mut cmd: Commands, th: Res<bba_ui::Theme>| {
             cmd.spawn(Camera2d);
-            cmd.spawn(th.rich("<kbd>Space</kbd>to <b>jump</b>", bba_ui::Face::Body, 18.0, th.c.text));
+            cmd.spawn(th.rich("<kbd>@jump</kbd>to <b>jump</b>", bba_ui::Face::Body, 18.0, th.c.text));
         })
+        .add_systems(Update, |c: Controls| if c.just_pressed("jump") { bba_web::sfx("coin", 0.0); })
         .run();
 }
 ```
 
-Then call `bba_web::toast("hello", false, 2000)` or `bba_web::sfx("coin", 0.0)` from any system.
+Then call `bba_web::toast("hello", false, 2000)` or `bba_web::sfx("coin", 0.0)` from any system. Esc already opens the pause menu, and the jump key can be rebound there.
 
 ## Conventions
 

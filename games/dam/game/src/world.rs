@@ -98,7 +98,7 @@ impl Plugin for WorldPlugin {
 fn setup_lights(mut cmd: Commands) {
     let cascades = CascadeShadowConfigBuilder { num_cascades: 3, minimum_distance: 0.1, maximum_distance: 90.0, first_cascade_far_bound: 14.0, overlap_proportion: 0.25 }.build();
     cmd.spawn((
-        DirectionalLight { color: hex(0xfff0d0), illuminance: 9000.0, shadow_maps_enabled: !bba_web::url_flag("noshadow"), ..default() },
+        DirectionalLight { color: hex(0xfff0d0), illuminance: 9000.0, shadow_maps_enabled: true, ..default() },
         Transform::from_xyz(30.0, 60.0, 20.0).looking_at(Vec3::ZERO, Vec3::Y),
         cascades, Sun,
     ));

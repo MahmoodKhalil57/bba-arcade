@@ -19,6 +19,7 @@ bba-nature.workspace = true
 bba-app.workspace = true
 bba-ui.workspace = true
 bba-synth.workspace = true
+bba-input.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 bevy = { workspace = true, features = ["web"] }

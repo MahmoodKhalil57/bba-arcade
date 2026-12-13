@@ -813,9 +813,9 @@ fn raft(prog: Res<Prog>, geo: Res<Geo>, mut spn: Spawner, mut q: Query<&mut Tran
     let next = LOCS[loc_idx() + 1].name;
     let p = Vec3::new(SPOTS.raft.x, geo.water_up, SPOTS.raft.z);
     let e = spn.cmd.spawn((Transform::from_translation(p), Visibility::default(), LevelEnt, RaftC,
-        Interact { kind: IKind::Raft, pos: p + Vec3::Y * 0.6, max_d: 4.5, extra: 1.5, prompt: format!("<kbd>E</kbd>Take the raft to {next}<small>your cheek pouches and what you hold come along</small>") })).id();
+        Interact { kind: IKind::Raft, pos: p + Vec3::Y * 0.6, max_d: 4.5, extra: 1.5, prompt: format!("<kbd>@grab</kbd>Take the raft to {next}<small>your cheek pouches and what you hold come along</small>") })).id();
     spawn_model(&mut spn.cmd, &mut spn.kit, &mut spn.meshes, &mut spn.mats, e, &raft_model(), false);
-    add_label(900, &format!("Raft to {next} · <kbd>E</kbd>"), p + Vec3::Y * 2.6, "q", 60.0);
+    add_label(900, &format!("Raft to {next} · <kbd>@grab</kbd>"), p + Vec3::Y * 2.6, "q", 60.0);
 }
 fn raft_model() -> Model { crate::models::raft() }
 

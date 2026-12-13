@@ -30,6 +30,7 @@ bba-nature = { path = "packages/nature" }
 bba-app = { path = "packages/app" }
 bba-ui = { path = "packages/ui" }
 bba-synth = { path = "packages/synth" }
+bba-input = { path = "packages/input" }
 
 [profile.release]
 opt-level = "s"
@@ -87,6 +88,10 @@ opt-level = 1
 codegen-units = 256
 incremental = true
 [profile.fast.package.bba-synth]
+opt-level = 1
+codegen-units = 256
+incremental = true
+[profile.fast.package.bba-input]
 opt-level = 1
 codegen-units = 256
 incremental = true

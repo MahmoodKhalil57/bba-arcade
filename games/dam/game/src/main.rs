@@ -20,7 +20,7 @@ mod world;
 
 
 fn main() {
-    bba_app::ArcadeApp { title: "DAM", clear: 0xc4e4f2, gravity: -20.0, sounds: sounds::SOUNDS }
+    bba_app::ArcadeApp { title: "DAM", clear: 0xc4e4f2, gravity: -20.0, sounds: sounds::SOUNDS, controls: player::CONTROLS }
         .build()
         .add_plugins((world::WorldPlugin, dam::DamPlugin, things::ThingsPlugin, player::PlayerPlugin, debug::DebugPlugin, econ::EconPlugin, ai::AiPlugin))
         .add_plugins((combat::CombatPlugin, save::SavePlugin, net::NetPlugin, gfx::GfxPlugin, title::TitlePlugin, hud::HudPlugin))

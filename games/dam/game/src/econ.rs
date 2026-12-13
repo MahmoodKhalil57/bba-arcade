@@ -303,7 +303,7 @@ fn build_level(mut ev: MessageReader<LoadLevel>, mut cmd: Commands, mut kit: Res
         lb.add(&format!("{}{}", name, if otter { " · trading post" } else { "" }), head + Vec3::Y * 0.5, if otter { "" } else { "q" }, 30.0);
         cmd.entity(e).insert((
             NpcC { otter, name, mouth, head, id: id as u32 + 1, line: 0, queue: vec![], greeted: false, model: mdl },
-            Interact { kind: IKind::Npc, pos: mouth, max_d: 5.0, extra: 1.0, prompt: format!("<kbd>E</kbd>Talk to {name}<small>throw things at their mouth to give them</small>") },
+            Interact { kind: IKind::Npc, pos: mouth, max_d: 5.0, extra: 1.0, prompt: format!("<kbd>@grab</kbd>Talk to {name}<small>throw things at their mouth to give them</small>") },
         ));
     }
     // shop stumps in an arc in front of the stall
@@ -354,8 +354,8 @@ fn build_level(mut ev: MessageReader<LoadLevel>, mut cmd: Commands, mut kit: Res
             lb.add(&format!("{}{}", PAD_NAMES[k].to_uppercase(), if k == 2 { " ×20" } else { " ×2" }), p + Vec3::Y * 0.8, "price", 18.0);
             pads.push((k, p));
         }
-        lb.add("Lily Luck · <kbd>E</kbd> spin", pos + Vec3::Y * 1.4, "", 30.0);
-        cmd.entity(e).insert(Interact { kind: IKind::Wheel, pos, max_d: 4.0, extra: 1.0, prompt: "<kbd>E</kbd>Spin Lily Luck<small>items on the red/black pads win ×2, green ×20. losers vanish.</small>".into() });
+        lb.add("Lily Luck · <kbd>@grab</kbd> spin", pos + Vec3::Y * 1.4, "", 30.0);
+        cmd.entity(e).insert(Interact { kind: IKind::Wheel, pos, max_d: 4.0, extra: 1.0, prompt: "<kbd>@grab</kbd>Spin Lily Luck<small>items on the red/black pads win ×2, green ×20. losers vanish.</small>".into() });
         *wheel = WheelSt { pos, disc: Some(disc), pads, ..default() };
     }
     // the campfire: hold food over it to cook it (cooked food is worth more and fills you up more)
@@ -444,7 +444,7 @@ fn build_level(mut ev: MessageReader<LoadLevel>, mut cmd: Commands, mut kit: Res
 fn mud_patches(time: Res<Time>, mut q: Query<(&mut MudPatch, &mut Interact)>, mut tf: Query<&mut Transform>) {
     for (mut m, mut it) in &mut q {
         if m.left < MUD_MAX { m.t += time.delta_secs(); if m.t > 15.0 { m.t = 0.0; m.left += 1; } }
-        it.prompt = if m.left > 0 { format!("<kbd>E</kbd>Dig mud<small>{} clump{} left · empty paws</small>", m.left, if m.left == 1 { "" } else { "s" }) }
+        it.prompt = if m.left > 0 { format!("<kbd>@grab</kbd>Dig mud<small>{} clump{} left · empty paws</small>", m.left, if m.left == 1 { "" } else { "s" }) }
             else { "Dug out<small>it fills back in slowly</small>".into() };
         if let Ok(mut t) = tf.get_mut(m.vis) { let k = 0.35 + 0.65 * m.left as f32 / MUD_MAX as f32; t.scale = Vec3::new(1.0, k, 1.0); }
     }
@@ -820,7 +820,7 @@ fn pedestal_labels(prog: Res<Prog>, mut q: Query<(&mut Pedestal, &mut Interact)>
         let lvl = SHOP[p.i].up.map(|(u, _, _)| format!(" (Lv {})", prog.up[u])).unwrap_or_default();
         it.prompt = match pr {
             None => format!("{} · maxed", shop_label(p.i)),
-            Some(x) => format!("<kbd>E</kbd>Buy {} · {} coins{}<small>{}{}</small>", shop_label(p.i), x, lvl, shop_sub(p.i),
+            Some(x) => format!("<kbd>@grab</kbd>Buy {} · {} coins{}<small>{}{}</small>", shop_label(p.i), x, lvl, shop_sub(p.i),
                 if prog.coins < x as f32 { format!("{}you have {}", if shop_sub(p.i).is_empty() { "" } else { " · " }, fmt(prog.coins)) } else { String::new() }),
         };
     }

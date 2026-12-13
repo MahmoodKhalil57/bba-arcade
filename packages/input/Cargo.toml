@@ -1,0 +1,12 @@
+[package]
+name = "bba-input"
+description = "Named, rebindable controls for Bevy games: actions bound to keys or mouse buttons (two per action), read with one system parameter, rebound at runtime and saved between visits"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+bevy = { workspace = true, features = ["bevy_log"] }
+serde_json.workspace = true
+bba-web.workspace = true

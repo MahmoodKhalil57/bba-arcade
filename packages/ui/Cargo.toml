@@ -11,3 +11,4 @@ bevy = { workspace = true, features = ["bevy_ui", "bevy_ui_render", "bevy_text",
 serde_json.workspace = true
 bba-core.workspace = true
 bba-web.workspace = true
+bba-input.workspace = true

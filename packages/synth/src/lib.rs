@@ -17,8 +17,10 @@
 //!   sound like a machine gun.
 //! - Positional sounds fade between `near` and `far` metres from the camera ([`bba_web::View`]), pan left/right and
 //!   get more reverb with distance. Under water ([`bba_web::View::under`]) everything is muffled.
-//! - Sounds are skipped while a menu covers the game ([`bba_web::Shell::menu`]); `M` mutes.
-use bba_web::{Sfx, Shell, View};
+//! - Sounds are skipped while a menu covers the game ([`bba_web::Shell::menu`]). Volume and mute are the player's
+//!   [`bba_web::Settings`]; the "mute" control (`M` by default, rebindable through bba-input) toggles it.
+use bba_input::{AddControls, Control, Controls, key};
+use bba_web::{Settings, Sfx, Shell, View};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -86,17 +88,15 @@ impl Voice<'_> {
 pub struct SynthPlugin { pub sounds: &'static [Sound] }
 
 #[derive(Resource)]
-struct Table { sounds: HashMap<&'static str, Sound>, last: HashMap<&'static str, f64>, rr: HashMap<&'static str, usize>, muted: bool }
+struct Table { sounds: HashMap<&'static str, Sound>, last: HashMap<&'static str, f64>, rr: HashMap<&'static str, usize> }
 
-/// mute from the game (an options menu); `M` toggles it too
-#[derive(Message, Clone, Copy)]
-pub struct SetMute(pub bool);
+const CONTROLS: &[Control] = &[Control::new("mute", "Sound on / off", &[key(KeyCode::KeyM)])];
 
 impl Plugin for SynthPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Table { sounds: self.sounds.iter().map(|s| (s.name, *s)).collect(), last: default(), rr: default(), muted: false })
-            .add_message::<SetMute>()
-            .add_systems(PostUpdate, (unlock, mute, play, under));
+        app.insert_resource(Table { sounds: self.sounds.iter().map(|s| (s.name, *s)).collect(), last: default(), rr: default() })
+            .add_controls(CONTROLS)
+            .add_systems(PostUpdate, (unlock, mute, volume, play, under));
     }
 }
 
@@ -112,16 +112,21 @@ fn unlock(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>)
     }
 }
 
-fn mute(keys: Res<ButtonInput<KeyCode>>, shell: Res<Shell>, mut set: MessageReader<SetMute>, mut t: ResMut<Table>) {
-    for m in set.read() { t.muted = m.0; }
-    if keys.just_pressed(KeyCode::KeyM) && !shell.typing {
-        t.muted = !t.muted;
-        bba_web::toast_me(if t.muted { "sound off" } else { "sound on" }, false, 1200);
+fn mute(c: Controls, mut set: ResMut<Settings>) {
+    if c.just_pressed("mute") {
+        set.muted = !set.muted;
+        bba_web::toast_me(if set.muted { "sound off" } else { "sound on" }, false, 1200);
     }
 }
 
-fn play(mut ev: MessageReader<Sfx>, shell: Res<Shell>, view: Res<View>, time: Res<Time<Real>>, mut t: ResMut<Table>) {
-    if shell.menu || t.muted { ev.clear(); return; }
+fn volume(set: Res<Settings>) {
+    if !set.is_changed() { return; }
+    #[cfg(target_arch = "wasm32")]
+    web::set_volume(set.volume);
+}
+
+fn play(mut ev: MessageReader<Sfx>, shell: Res<Shell>, set: Res<Settings>, view: Res<View>, time: Res<Time<Real>>, mut t: ResMut<Table>) {
+    if shell.menu || set.muted { ev.clear(); return; }
     let now = time.elapsed_secs_f64();
     for e in ev.read() {
         let Some(snd) = t.sounds.get(e.name.as_str()).copied() else { continue; };
@@ -163,9 +168,18 @@ mod web {
     use std::cell::RefCell;
     use web_sys::*;
 
-    pub struct Engine { ctx: AudioContext, master: GainNode, wet: GainNode, lp: BiquadFilterNode, noise: AudioBuffer }
+    pub struct Engine { ctx: AudioContext, master: GainNode, wet: GainNode, lp: BiquadFilterNode, noise: AudioBuffer, vol: GainNode }
 
-    thread_local! { static ENG: RefCell<Option<Engine>> = const { RefCell::new(None) }; }
+    thread_local! {
+        static ENG: RefCell<Option<Engine>> = const { RefCell::new(None) };
+        static VOL: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+    }
+
+    /// the player's volume (0..1), now or once sound starts
+    pub fn set_volume(v: f32) {
+        VOL.with(|x| x.set(v));
+        with(|e| { let _ = e.vol.gain().set_target_at_time(v, e.ctx.current_time(), 0.03); });
+    }
 
     /// create the audio graph on first use; resume it if the browser suspended it
     pub fn wake() {
@@ -181,10 +195,12 @@ mod web {
     fn build() -> Result<Engine, wasm_bindgen::JsValue> {
         let ctx = AudioContext::new()?;
         let rate = ctx.sample_rate();
-        // master bus: gain -> lowpass (under water) -> compressor -> speakers, plus a send into a generated room reverb
+        // master bus: gain -> lowpass (under water) -> compressor -> volume -> speakers, plus a send into a generated room reverb
+        let vol = ctx.create_gain()?; vol.gain().set_value(VOL.with(|x| x.get()));
+        vol.connect_with_audio_node(&ctx.destination())?;
         let comp = ctx.create_dynamics_compressor()?;
         comp.threshold().set_value(-14.0); comp.ratio().set_value(5.0);
-        comp.connect_with_audio_node(&ctx.destination())?;
+        comp.connect_with_audio_node(&vol)?;
         let master = ctx.create_gain()?; master.gain().set_value(0.9);
         let lp = ctx.create_biquad_filter()?; lp.set_type(BiquadFilterType::Lowpass); lp.frequency().set_value(20000.0);
         master.connect_with_audio_node(&lp)?; lp.connect_with_audio_node(&comp)?;
@@ -200,7 +216,7 @@ mod web {
         let noise = ctx.create_buffer(1, rate as u32, rate)?;
         let ch: Vec<f32> = (0..rate as u32).map(|_| bba_core::rnd() * 2.0 - 1.0).collect();
         noise.copy_to_channel(&ch, 0)?;
-        Ok(Engine { ctx, master, wet, lp, noise })
+        Ok(Engine { ctx, master, wet, lp, noise, vol })
     }
 
     fn wave(w: Wave) -> OscillatorType {

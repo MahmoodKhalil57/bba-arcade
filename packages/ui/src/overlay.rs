@@ -61,7 +61,8 @@ fn pop(age: f32) -> f32 {
 fn toasts(mut cmd: Commands, theme: Res<Theme>, time: Res<Time>, shell: Res<Shell>, mut ev: MessageReader<Toast>, mut col: Query<(Entity, &mut Node), With<ToastColumn>>,
     mut q: Query<(Entity, &mut ToastT, &mut UiTransform)>, kids: Query<&Children, With<ToastColumn>>) {
     let Ok((colm, mut cn)) = col.single_mut() else { ev.clear(); return; };
-    let d = if shell.menu { Display::None } else { Display::Flex };
+    // not over the title or the pause menu (they wait, and stay as long as they had left)
+    let d = if shell.menu || shell.paused { Display::None } else { Display::Flex };
     if cn.display != d { cn.display = d; }
     for t in ev.read() {
         let (face, size, color, bg) = if t.big { (Face::Display, 26.0, theme.c.gold, Color::srgba(0.094, 0.063, 0.035, 0.88)) } else { (Face::Body, 15.0, theme.c.text, theme.c.panel) };

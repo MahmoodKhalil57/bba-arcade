@@ -555,6 +555,7 @@ name = "bba-app"
 version = "0.1.0"
 dependencies = [
  "bba-core",
+ "bba-input",
  "bba-juice",
  "bba-synth",
  "bba-ui",
@@ -569,6 +570,15 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "js-sys",
+]
+
+[[package]]
+name = "bba-input"
+version = "0.1.0"
+dependencies = [
+ "bba-web",
+ "bevy",
+ "serde_json",
 ]
 
 [[package]]
@@ -619,6 +629,7 @@ name = "bba-synth"
 version = "0.1.0"
 dependencies = [
  "bba-core",
+ "bba-input",
  "bba-web",
  "bevy",
  "js-sys",
@@ -630,6 +641,7 @@ name = "bba-ui"
 version = "0.1.0"
 dependencies = [
  "bba-core",
+ "bba-input",
  "bba-web",
  "bevy",
  "serde_json",
@@ -2708,6 +2720,7 @@ version = "0.1.0"
 dependencies = [
  "bba-app",
  "bba-core",
+ "bba-input",
  "bba-juice",
  "bba-lowpoly",
  "bba-nature",

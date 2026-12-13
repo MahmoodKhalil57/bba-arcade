@@ -4,7 +4,7 @@
 //! Tests and the desktop build can skip it: `?play=1` / `--play` (continues a save if there is one).
 use bba_net::rooms::{self, Room, Task};
 use bba_ui::widgets::{BtnLook, Clicked, Disabled, Submitted, TextField};
-use bba_ui::{Face, FrameStats, Rich, Theme, hex};
+use bba_ui::{Face, FrameStats, Rich, Theme};
 use bba_web::{Hud, Shell, command, persist, toast_me};
 use bevy::prelude::*;
 use bevy::ui::{ColorStop, RadialGradient, RadialGradientShape, UiPosition};
@@ -46,16 +46,18 @@ fn setup(mut cmd: Commands, th: Res<Theme>, mut st: ResMut<TitleSt>) {
     let shade = BackgroundGradient(vec![RadialGradient::new(UiPosition::CENTER, RadialGradientShape::FarthestCorner,
         vec![ColorStop::percent(Color::srgba(0.04, 0.03, 0.016, 0.1), 0.0), ColorStop::percent(Color::srgba(0.04, 0.03, 0.016, 0.7), 100.0)]).into()]);
     let controls = [
-        "<kbd>WASD</kbd>Move · Shift sprint · Space jump. You swim fast; hold C to dive.",
-        "<kbd>E</kbd>Grab what you look at (E again to drop)",
-        "<kbd>Right mouse</kbd>Hold to wind up a throw, release to throw (tap to drop). <kbd>Q</kbd>works too.",
-        "<kbd>Left click</kbd>Tail slap · gnaw a tree (click on the beat) · hold to eat what you hold",
-        "<kbd>M</kbd>Sound on / off",
+        "<kbd>@forward@left@back@right</kbd>Move · <kbd>@sprint</kbd>sprint · <kbd>@jump</kbd>jump. You swim fast; hold <kbd>@dive</kbd>to dive.",
+        "<kbd>@grab</kbd>Grab what you look at (again to drop)",
+        "<kbd>@throw</kbd>Hold to wind up a throw, release to throw (tap to drop)",
+        "<kbd>@act</kbd>Tail slap · gnaw a tree (on the beat) · hold to eat what you hold",
+        "<kbd>@mute</kbd>Sound on / off · <kbd>Esc</kbd>pause and settings",
     ];
     cmd.spawn((Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), justify_content: JustifyContent::Center, align_items: AlignItems::Center, padding: UiRect::all(Val::Px(16.0)), ..default() },
         shade, GlobalZIndex(20), TitleRoot, Name::new("title")))
         .with_children(|p| {
             p.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(16.0), top: Val::Px(14.0), ..default() }, children![th.button("back", "« BBA Arcade", BtnLook::Link)]));
+                    // bba-ui's pause menu opens its settings for any button with this id
+                    p.spawn((Node { position_type: PositionType::Absolute, right: Val::Px(16.0), top: Val::Px(14.0), ..default() }, children![th.button("pm_settings", "Settings", BtnLook::Link)]));
             p.spawn((Node { width: Val::Percent(100.0), max_width: Val::Px(580.0), padding: UiRect::all(Val::Px(22.0)), border: UiRect::all(Val::Px(1.0)), border_radius: BorderRadius::all(Val::Px(18.0)),
                     flex_direction: FlexDirection::Column, align_items: AlignItems::Center, row_gap: Val::Px(8.0), ..default() },
                 BackgroundColor(Color::srgba(0.118, 0.078, 0.043, 0.86)), BorderColor::all(c.line)))
@@ -202,5 +204,4 @@ fn menu_flag(mode: Res<Mode>, mut shell: ResMut<Shell>, mut root: Query<&mut Nod
     if shell.menu == !mode.play { return; }
     shell.menu = !mode.play;
     if let Ok(mut n) = root.single_mut() { n.display = if mode.play { Display::None } else { Display::Flex }; }
-    let _ = hex;
 }

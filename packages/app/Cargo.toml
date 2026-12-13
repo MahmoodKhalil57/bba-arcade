@@ -1,6 +1,6 @@
 [package]
 name = "bba-app"
-description = "One-call setup for a BBA Arcade game: window bound to the page's canvas, Rapier at a fixed 60 Hz, the platform bus, UI, synth and juice"
+description = "One-call setup for a BBA Arcade game: window bound to the page's canvas, Rapier at a fixed 60 Hz, the platform bus, input, UI with the pause menu, synth and juice"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,3 +14,4 @@ bba-web.workspace = true
 bba-juice.workspace = true
 bba-ui.workspace = true
 bba-synth.workspace = true
+bba-input.workspace = true

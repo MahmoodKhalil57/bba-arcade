@@ -2,6 +2,7 @@
 //! (grab / throw / tail-slap / gnaw / eat), plus the HUD feed.
 use bba_web::*;
 use bba_web::echo::set_actor;
+use bba_input::{Control, Controls, key, mouse};
 use bba_juice::camfeel::{CamFeel, CamIn};
 use crate::dam::Dam;
 use crate::econ::*;
@@ -16,6 +17,29 @@ use bevy_rapier3d::prelude::*;
 use std::f32::consts::PI;
 
 pub const EYE: f32 = 1.12;
+
+/// DAM's controls (rebindable in Settings > Controls; prompts show them as `<kbd>@id</kbd>`)
+pub const CONTROLS: &[Control] = &[
+    Control::new("forward", "Move forward", &[key(KeyCode::KeyW)]),
+    Control::new("back", "Move back", &[key(KeyCode::KeyS)]),
+    Control::new("left", "Move left", &[key(KeyCode::KeyA)]),
+    Control::new("right", "Move right", &[key(KeyCode::KeyD)]),
+    Control::new("jump", "Jump / swim up", &[key(KeyCode::Space)]),
+    Control::new("sprint", "Sprint", &[key(KeyCode::ShiftLeft), key(KeyCode::ShiftRight)]),
+    Control::new("dive", "Dive", &[key(KeyCode::KeyC)]),
+    Control::new("grab", "Grab / use / drop", &[key(KeyCode::KeyE)]),
+    Control::new("throw", "Throw (hold)", &[mouse(MouseButton::Right), key(KeyCode::KeyQ)]),
+    Control::new("act", "Slap / gnaw / eat / use", &[mouse(MouseButton::Left)]),
+    Control::new("pocket1", "Cheek pouch 1", &[key(KeyCode::Digit1)]),
+    Control::new("pocket2", "Cheek pouch 2", &[key(KeyCode::Digit2)]),
+    Control::new("pocket3", "Cheek pouch 3", &[key(KeyCode::Digit3)]),
+    Control::new("pocket4", "Cheek pouch 4", &[key(KeyCode::Digit4)]),
+    Control::new("pocket5", "Cheek pouch 5", &[key(KeyCode::Digit5)]),
+    Control::new("look_left", "Look left", &[key(KeyCode::ArrowLeft)]),
+    Control::new("look_right", "Look right", &[key(KeyCode::ArrowRight)]),
+    Control::new("look_up", "Look up", &[key(KeyCode::ArrowUp)]),
+    Control::new("look_down", "Look down", &[key(KeyCode::ArrowDown)]),
+];
 pub const GNAW_PERIOD: f32 = 0.65;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -77,7 +101,7 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-fn spawn_local(mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
+fn spawn_local(mut cmd: Commands, set: Res<Settings>, mut kit: ResMut<Kit>, mut meshes: ResMut<Assets<Mesh>>, mut mats: ResMut<Assets<StandardMaterial>>) {
     let p = Vec3::new(SPOTS.spawn.x, 1.0, SPOTS.spawn.z);
     let e = cmd.spawn((
         Transform::from_translation(p), Visibility::Hidden,
@@ -86,17 +110,18 @@ fn spawn_local(mut cmd: Commands, mut kit: ResMut<Kit>, mut meshes: ResMut<Asset
     )).id();
     let m = cmd.spawn((Transform::default(), Visibility::Inherited, ChildOf(e), BeaverModel)).id();
     spawn_model(&mut cmd, &mut kit, &mut meshes, &mut mats, m, &beaver(0x8b5a2b, 0xd9b38c, 0x3d2a1e), false);
-    let cam = cmd.spawn((
+    cmd.spawn((
         Camera3d::default(),
-        Projection::Perspective(PerspectiveProjection { fov: 65f32.to_radians(), near: 0.05, far: 400.0, ..default() }),
+        Projection::Perspective(PerspectiveProjection { fov: set.fov.to_radians(), near: 0.05, far: 400.0, ..default() }),
         Transform::from_translation(p + Vec3::Y * EYE),
         fog_for(lv()), MainCam, bevy::render::view::ColorGrading::default(),
         bevy::core_pipeline::tonemapping::Tonemapping::TonyMcMapface,
         // WebGL2 compiles every shader on the main thread, and the D3D compiler behind it is slow on the big
         // Gaussian shadow-filter loops: the cheap 2x2 filter there cuts the startup freeze a lot
         if cfg!(feature = "webgl2") { bevy::light::ShadowFilteringMethod::Hardware2x2 } else { bevy::light::ShadowFilteringMethod::Gaussian },
-    )).id();
-    if !bba_web::url_flag("nobloom") { cmd.entity(cam).insert(bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL }); }
+        // bba-app takes it off while the Bloom setting is off
+        bevy::post_process::bloom::Bloom { intensity: 0.08, ..bevy::post_process::bloom::Bloom::NATURAL },
+    ));
 }
 
 fn place_on_load(mut ev: MessageReader<LoadLevel>, mut q: Query<&mut Beaver>) {
@@ -109,26 +134,29 @@ fn place_on_load(mut ev: MessageReader<LoadLevel>, mut q: Query<&mut Beaver>) {
     }
 }
 
-fn look_input(mm: Res<AccumulatedMouseMotion>, keys: Res<ButtonInput<KeyCode>>, shell: Res<Shell>, time: Res<Time>, mut q: Query<&mut Beaver>, cam: Query<&Projection, With<MainCam>>) {
+fn look_input(mm: Res<AccumulatedMouseMotion>, c: Controls, shell: Res<Shell>, set: Res<Settings>, time: Res<Time>, mut q: Query<&mut Beaver>, cam: Query<&Projection, With<MainCam>>) {
     let dt = time.delta_secs();
-    let fov = match cam.single() { Ok(Projection::Perspective(p)) => p.fov.to_degrees(), _ => 65.0 };
+    if shell.paused || shell.menu { return; }
+    // the same turn per pixel at every field of view
+    let fov = match cam.single() { Ok(Projection::Perspective(p)) => p.fov.to_degrees(), _ => set.fov };
+    let fs = SENS_BASE * set.sens * fov / 65.0;
+    let inv = if set.invert_y { -1.0 } else { 1.0 };
     for mut b in &mut q {
         if !b.local { continue; }
-        if shell.locked && !shell.paused {
-            let fs = shell.sens * fov / 65.0;
+        if shell.locked {
             b.yaw -= mm.delta.x * fs;
-            b.pitch = clamp(b.pitch + mm.delta.y * fs, -1.45, 1.45);
+            b.pitch = clamp(b.pitch + mm.delta.y * fs * inv, -1.45, 1.45);
         }
-        if keys.pressed(KeyCode::ArrowLeft) { b.yaw += 2.2 * dt; }
-        if keys.pressed(KeyCode::ArrowRight) { b.yaw -= 2.2 * dt; }
-        if keys.pressed(KeyCode::ArrowUp) { b.pitch = clamp(b.pitch - 1.4 * dt, -1.45, 1.45); }
-        if keys.pressed(KeyCode::ArrowDown) { b.pitch = clamp(b.pitch + 1.4 * dt, -1.45, 1.45); }
+        if c.pressed("look_left") { b.yaw += 2.2 * dt; }
+        if c.pressed("look_right") { b.yaw -= 2.2 * dt; }
+        if c.pressed("look_up") { b.pitch = clamp(b.pitch - 1.4 * dt, -1.45, 1.45); }
+        if c.pressed("look_down") { b.pitch = clamp(b.pitch + 1.4 * dt, -1.45, 1.45); }
     }
 }
 
 #[allow(clippy::type_complexity)]
 fn move_local(
-    time: Res<Time>, keys: Res<ButtonInput<KeyCode>>, geo: Res<Geo>, shell: Res<Shell>, mut q: Query<(&mut Beaver, &mut Transform)>,
+    time: Res<Time>, c: Controls, geo: Res<Geo>, shell: Res<Shell>, mut q: Query<(&mut Beaver, &mut Transform)>,
     trees: Query<&Tree>, rocks: Query<(&Rock, &Transform), Without<Beaver>>, obst: Query<(&Obstacle, &Transform), (Without<Beaver>, Without<Rock>)>, masses: Query<&Thing>,
     mut models: Query<&mut Transform, (With<BeaverModel>, Without<Beaver>, Without<Rock>, Without<Obstacle>)>,
 ) {
@@ -138,13 +166,13 @@ fn move_local(
         if !b.local { continue; }
         b.atk_cd -= dt; b.face_t -= dt; b.gnaw_cd -= dt; b.inv -= dt; b.hurt_k = (b.hurt_k - dt * 2.0).max(0.0);
         if !b.alive { tf.translation = b.pos; continue; }
-        let active = !shell.paused && !shell.menu && !shell.typing;
-        let k = |c: KeyCode| active && keys.pressed(c);
+        let active = !shell.paused && !shell.menu;
+        let k = |id: &str| active && c.pressed(id);
         let f = fwd(b.yaw); let r = Vec3::new(-b.yaw.cos(), 0.0, b.yaw.sin());
         let mut mv = Vec3::ZERO;
-        if k(KeyCode::KeyW) { mv += f; } if k(KeyCode::KeyS) { mv -= f; } if k(KeyCode::KeyD) { mv += r; } if k(KeyCode::KeyA) { mv -= r; }
+        if k("forward") { mv += f; } if k("back") { mv -= f; } if k("right") { mv += r; } if k("left") { mv -= r; }
         let heavy = b.held.and_then(|h| masses.get(h).ok()).map(|t| clamp(t.mass / 40.0, 0.0, 0.35)).unwrap_or(0.0);
-        b.sprint = k(KeyCode::ShiftLeft) || k(KeyCode::ShiftRight);
+        b.sprint = k("sprint");
         let spd = 7.0 * if b.sprint { 1.45 } else { 1.0 } * if b.swim { 1.4 } else { 1.0 } * (1.0 - heavy);
         let before = b.pos;
         b.moving = false;
@@ -161,16 +189,16 @@ fn move_local(
         b.swim = gy < wl - 0.55;
         if b.swim && !b.was_swim { sfx("splash", clamp(-b.vy / 8.0, 0.4, 1.4)); }
         b.was_swim = b.swim;
-        b.diving = b.swim && k(KeyCode::KeyC);
+        b.diving = b.swim && k("dive");
         if b.swim {
             let target = if b.diving { (gy + 0.15).max(wl - 2.6) } else { wl - 0.55 };
             b.pos.y = lerp(b.pos.y, target, (dt * if b.diving { 2.2 } else { 6.0 }).min(1.0));
             b.vy = 0.0; b.ground = false;
-            if k(KeyCode::Space) { b.pos.y = b.pos.y.max(wl - 0.3); }
+            if k("jump") { b.pos.y = b.pos.y.max(wl - 0.3); }
         } else {
             b.vy -= 26.0 * dt; b.pos.y += b.vy * dt;
             if b.pos.y <= gy { if b.vy < -9.0 { sfx("step", 1.0); } b.pos.y = gy; b.vy = 0.0; b.ground = true; } else if b.pos.y - gy > 0.25 { b.ground = false; }
-            if k(KeyCode::Space) && b.ground { b.vy = 8.5; b.ground = false; }
+            if k("jump") && b.ground { b.vy = 8.5; b.ground = false; }
         }
         b.vel = (b.pos - before) / dt.max(0.001);
         let v = b.vel; b.vel_s = b.vel_s.lerp(v, 0.25);
@@ -218,16 +246,16 @@ fn find_look(q: Query<&Beaver>, things: Query<(Entity, &Thing, &Transform)>, tre
             format!("worth {} coins{}", thing_worth(t) as i64, if r > 0.0 { format!(" · +{} dam rating", r as i64) } else { String::new() })
         };
         let nm = if t.drip { format!("<span class=\"drip\">{}</span>", thing_name(t)) } else { thing_name(t) };
-        look.prompt = format!("<kbd>E</kbd>Grab {}{}<small>{}</small>", nm, if t.alive { " <b style=\"color:#ff6a4d\">(alive)</b>" } else { "" }, sub);
+        look.prompt = format!("<kbd>@grab</kbd>Grab {}{}<small>{}</small>", nm, if t.alive { " <b style=\"color:#ff6a4d\">(alive)</b>" } else { "" }, sub);
     }
     if let Some(e) = look.obj && let Ok((_, it)) = inter.get(e) { look.prompt = it.prompt.clone(); }
     if let Some(e) = look.tree && let Ok((_, t)) = trees.get(e) {
-        look.prompt = format!("<kbd>Click</kbd>Gnaw the {} tree<small>click when the ring hits the circle</small>", sp(t.sp).n.replace(" Log", "").replace(" Wood", ""));
+        look.prompt = format!("<kbd>@act</kbd>Gnaw the {} tree<small>hit it when the ring hits the circle</small>", sp(t.sp).n.replace(" Log", "").replace(" Wood", ""));
     }
     if let Some(h) = b.held && let Ok((_, t, _)) = things.get(h) {
-        let usage = if weap(t.key).is_some() { "click to use · " } else if edible(t) { "hold click to eat · " } else { "" };
+        let usage = if weap(t.key).is_some() { "<kbd>@act</kbd>use · " } else if edible(t) { "hold <kbd>@act</kbd>to eat · " } else { "" };
         let sep = if look.prompt.is_empty() { "" } else { "<br>" };
-        look.prompt = format!("{}{}<small>{}hold <kbd>RMB</kbd>/<kbd>Q</kbd> to throw · <kbd>1-{}</kbd> pouch</small>", look.prompt, sep, usage, prog.pockets());
+        look.prompt = format!("{}{}<small>{}hold <kbd>@throw</kbd>to throw · <kbd>@pocket1</kbd>to <kbd>@pocket{}</kbd>pouch</small>", look.prompt, sep, usage, prog.pockets());
     }
 }
 
@@ -250,7 +278,7 @@ pub fn obj_ref(it: &Interact, npc: Option<&NpcC>) -> ObjRef {
 
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn local_input(
-    keys: Res<ButtonInput<KeyCode>>, mouse: Res<ButtonInput<MouseButton>>, shell: Res<Shell>, geo: Res<Geo>, look: Res<LookAt>,
+    c: Controls, shell: Res<Shell>, geo: Res<Geo>, look: Res<LookAt>,
     mut bq: Query<(Entity, &mut Beaver)>, things: Query<&Thing>, trees: Query<&Tree>, inter: Query<(&Interact, Option<&NpcC>)>, mut acts: MessageWriter<Act>,
 ) {
     let Some((me, mut b)) = bq.iter_mut().find(|(_, b)| b.local) else { return; };
@@ -261,34 +289,34 @@ fn local_input(
         return;
     }
     let now = geo.time;
-    // 1-5: cheek pouches
-    for (i, k) in [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5].into_iter().enumerate() {
-        if keys.just_pressed(k) { act(ActK::Pocket(i as u8)); }
+    // cheek pouches
+    for (i, id) in ["pocket1", "pocket2", "pocket3", "pocket4", "pocket5"].into_iter().enumerate() {
+        if c.just_pressed(id) { act(ActK::Pocket(i as u8)); }
     }
-    // E: grab what you look at, use what you look at, or drop what you hold
-    if keys.just_pressed(KeyCode::KeyE) {
+    // grab what you look at, use what you look at, or drop what you hold
+    if c.just_pressed("grab") {
         if let Some(t) = look.thing.and_then(|e| things.get(e).ok()) { act(ActK::Grab(t.nid)); }
         else if let Some((it, npc)) = look.obj.and_then(|e| inter.get(e).ok()) { act(ActK::Use(obj_ref(it, npc))); }
         else if b.held.is_some() { act(ActK::Drop); }
     }
-    // RMB / Q: wind up a throw, release to throw
-    let charge_down = mouse.just_pressed(MouseButton::Right) || keys.just_pressed(KeyCode::KeyQ);
-    let charge_up = mouse.just_released(MouseButton::Right) || keys.just_released(KeyCode::KeyQ);
+    // wind up a throw, release to throw
+    let charge_down = c.just_pressed("throw");
+    let charge_up = c.just_released("throw");
     if charge_down && b.held.is_some() { b.charging = true; b.charge = 0.0; }
     if charge_up && b.charging {
         b.charging = false;
         let c = b.charge;
         if b.held.is_some() { act(ActK::Throw(c)); if c >= 0.12 { b.anim = Some((Anim::Throw, 0.0)); } }
     }
-    // LMB: eat what you hold / fire your weapon / gnaw the tree you look at / tail-slap
+    // act: eat what you hold / fire your weapon / gnaw the tree you look at / tail-slap
     let held = b.held.and_then(|h| things.get(h).ok());
     let held_edible = held.map(edible).unwrap_or(false);
-    let eat = mouse.pressed(MouseButton::Left) && held_edible;
+    let eat = c.pressed("act") && held_edible;
     if eat != b.eating { b.eating = eat; act(ActK::Eat(eat)); }
     if let Some(w) = held.and_then(|t| weap(t.key)) {
-        let pull = if w.auto { mouse.pressed(MouseButton::Left) } else { mouse.just_pressed(MouseButton::Left) };
+        let pull = if w.auto { c.pressed("act") } else { c.just_pressed("act") };
         if pull && b.atk_cd <= 0.0 { b.atk_cd = w.cd; b.face = b.yaw; b.face_t = 0.5; act(ActK::Fire); }
-    } else if mouse.just_pressed(MouseButton::Left) && !held_edible {
+    } else if c.just_pressed("act") && !held_edible {
         if b.held.is_none() && let Some(tree) = look.tree.and_then(|e| trees.get(e).ok()) {
             if b.gnaw_cd <= 0.0 && tree.falling.is_none() {
                 b.gnaw_cd = 0.1;
@@ -460,20 +488,20 @@ fn vitals(time: Res<Time>, geo: Res<Geo>, prog: Res<Prog>, mut cmd: Commands, mu
 }
 
 #[allow(clippy::type_complexity)]
-fn camera_follow(time: Res<Time>, geo: Res<Geo>, q: Query<&Beaver>, mut cam: Query<(&mut Transform, &mut Projection, &mut bevy::pbr::DistanceFog), With<MainCam>>, mut st: Local<CamFeel>,
+fn camera_follow(time: Res<Time>, geo: Res<Geo>, set: Res<Settings>, q: Query<&Beaver>, mut cam: Query<(&mut Transform, &mut Projection, &mut bevy::pbr::DistanceFog), With<MainCam>>, mut st: Local<CamFeel>,
     mut sky: Query<&mut Transform, (With<SkyDome>, Without<MainCam>)>) {
     let dt = time.delta_secs().min(0.1);
     let Some(b) = q.iter().find(|b| b.local) else { return; };
     let Ok((mut tf, mut proj, mut fog)) = cam.single_mut() else { return; };
     let feel = st.step(dt, &CamIn { moving: b.moving, ground: b.ground, swim: b.swim, dive: b.diving, sprint: b.sprint, vy: b.vy, vel: b.vel, yaw: b.yaw, hurt: b.hurt_k, time: geo.time,
-        fov: 65.0 + if b.sprint && b.moving { 7.0 } else { 0.0 } - 5.0 * b.charge_k() });
+        fov: set.fov + if b.sprint && b.moving { 7.0 } else { 0.0 } - 5.0 * b.charge_k(), calm: !set.motion });
     let eye = b.pos + Vec3::Y * EYE + feel.offset;
     if let Projection::Perspective(p) = proj.as_mut() { p.fov = feel.fov.to_radians(); }
     tf.translation = eye;
     for mut s in &mut sky { s.translation = eye; }
     tf.rotation = view_quat(b.yaw, b.pitch) * Quat::from_rotation_z(feel.roll);
     // explosions and slams shake the camera
-    bba_juice::apply_shake(&mut tf);
+    if set.motion { bba_juice::apply_shake(&mut tf); }
     // under water: thick tinted fog
     let wl = geo.water_at(eye.x, eye.z) + geo.wave(eye.x, eye.z);
     let under = eye.y < wl;
@@ -491,7 +519,6 @@ fn camera_follow(time: Res<Time>, geo: Res<Geo>, q: Query<&Beaver>, mut cam: Que
 #[derive(Default)]
 pub struct HudMemo { t: f32 }
 
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn push_hud(time: Res<Time>, q: Query<&Beaver>, look: Res<LookAt>, trees: Query<&Tree>, dam: Res<Dam>, geo: Res<Geo>, prog: Res<Prog>, things: Query<&Thing>, mut memo: Local<HudMemo>,
     ws: Res<crate::combat::WaveSt>, raid: Res<crate::combat::RaidSt>) {

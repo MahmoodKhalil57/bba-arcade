@@ -40,7 +40,8 @@ pub struct SavePlugin;
 impl Plugin for SavePlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(SaveSt { started: false, auto: Autosave::new(10.0), restore_pockets: None })
-            .add_systems(Update, (commands, restore_pockets, autosave).chain().after(crate::player::PlayerSet));
+            .insert_resource(bba_ui::menu::PauseMenu { quit: Some("Save & quit to title".into()) })
+            .add_systems(Update, (commands, restore_pockets, autosave, quit).chain().after(crate::player::PlayerSet));
     }
 }
 
@@ -95,9 +96,25 @@ fn restore_pockets(mut st: ResMut<SaveSt>, mut bq: Query<&mut Beaver>) {
     for mut b in &mut bq { if b.local { b.pockets = list.clone(); } }
 }
 
-fn autosave(net: Res<crate::net::Net>, time: Res<Time>, mut st: ResMut<SaveSt>, prog: Res<Prog>, dam: Res<Dam>, bq: Query<&Beaver>, travel: Res<crate::combat::TravelSt>) {
-    let blocked = !st.started || crate::net::is_guest(&net) || st.restore_pockets.is_some() || travel.busy || dam.pending.is_some();
-    if !st.auto.tick(time.delta_secs(), blocked) { return; }
-    let s = snapshot(&prog, &dam, bq.iter().find(|b| b.local));
+fn can_save(st: &SaveSt, net: &crate::net::Net, travel: &crate::combat::TravelSt, dam: &Dam) -> bool {
+    st.started && !crate::net::is_guest(net) && st.restore_pockets.is_none() && !travel.busy && dam.pending.is_none()
+}
+fn write(prog: &Prog, dam: &Dam, bq: &Query<&Beaver>) {
+    let s = snapshot(prog, dam, bq.iter().find(|b| b.local));
     if let Ok(txt) = serde_json::to_string(&s) { persist::write(SLOT, &txt); }
+}
+
+fn autosave(net: Res<crate::net::Net>, time: Res<Time>, mut st: ResMut<SaveSt>, prog: Res<Prog>, dam: Res<Dam>, bq: Query<&Beaver>, travel: Res<crate::combat::TravelSt>) {
+    let blocked = !can_save(&st, &net, &travel, &dam);
+    if !st.auto.tick(time.delta_secs(), blocked) { return; }
+    write(&prog, &dam, &bq);
+}
+
+/// the pause menu's "Save & quit to title": save now (mid-travel the last autosave stands), then start over on the
+/// title screen (which also leaves a co-op room)
+#[allow(clippy::too_many_arguments)]
+fn quit(mut ev: MessageReader<bba_ui::menu::Quit>, net: Res<crate::net::Net>, st: Res<SaveSt>, prog: Res<Prog>, dam: Res<Dam>, bq: Query<&Beaver>, travel: Res<crate::combat::TravelSt>) {
+    if ev.read().count() == 0 { return; }
+    if can_save(&st, &net, &travel, &dam) { write(&prog, &dam, &bq); }
+    reload();
 }

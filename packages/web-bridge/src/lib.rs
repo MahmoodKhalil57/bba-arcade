@@ -7,13 +7,17 @@
 //! - Out: [`toast`], [`float_text`], [`sfx`]/[`sfx_at`]/[`sfx_me`], [`event`]/[`event_all`], [`say`], [`labels`],
 //!   [`hud`], [`view`]. The browser page around the canvas also gets a copy of `hud`, `event` and `view`
 //!   (`window.BBA`), for automated tests and dev tools; it never draws them.
-//! - In: [`ui_command`] (exported to JS, and callable from Rust) becomes a [`UiCmd`] message. A few commands are
-//!   kept in the [`Shell`] resource (pointer lock, mouse sensitivity, pause, quality).
-//! - The page: [`capture`] the mouse, [`backend`] name, [`open_url`], URL switches with [`url_flag`].
+//! - In: [`ui_command`] (exported to JS, and callable from Rust) becomes a [`UiCmd`] message. The page's pointer
+//!   lock (`lock 1/0`) is kept in the [`Shell`] resource; `setting <name> <value>` edits the [`Settings`].
+//! - The page: [`capture`] the mouse, [`fullscreen`], [`backend`] name, [`open_url`], URL switches with [`url_flag`].
+//! - [`settings`]: the player's settings (volume, sensitivity, field of view, shadows...), kept between visits.
 //! - [`echo`]: while hosting a co-op game, every sound, toast and effect is also queued for the guests.
 //! - [`persist`]: key-value saves (browser localStorage, desktop JSON files).
 pub mod echo;
 pub mod persist;
+pub mod settings;
+
+pub use settings::{SENS_BASE, Settings};
 
 use bevy::prelude::*;
 use echo::{Echo, fwd};
@@ -80,15 +84,16 @@ pub struct Shell {
     pub locked: bool,
     /// the game wants the mouse captured on the next click (set with [`capture`])
     pub want_capture: bool,
-    pub sens: f32,
+    /// the pause menu is open (bba-ui): games ignore play input
     pub paused: bool,
-    pub low: bool,
-    /// a menu covers the game: world sounds and world labels stay quiet
+    /// a menu covers the game (a title screen): world sounds and world labels stay quiet
     pub menu: bool,
     /// a text field has the keyboard: games should ignore key presses
     pub typing: bool,
+    /// a co-op session is on: the world can't stop for a menu (set by the game)
+    pub online: bool,
 }
-impl Default for Shell { fn default() -> Self { Shell { locked: false, want_capture: false, sens: 0.0022, paused: false, low: false, menu: true, typing: false } } }
+impl Default for Shell { fn default() -> Self { Shell { locked: false, want_capture: false, paused: false, menu: true, typing: false, online: false } } }
 
 // ---------------------------------------------------------------- the queue
 
@@ -179,6 +184,29 @@ pub fn tags(list: &[(String, Vec3)]) {
 
 /// ask for the mouse: the next click on the game captures it (browser pointer lock / desktop cursor grab); false releases it
 pub fn capture(on: bool) { bus().capture = Some(on); }
+/// fill the screen (browser: the page goes fullscreen, so call it from a click; desktop: borderless fullscreen)
+pub fn fullscreen(on: bool) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(d) = web_sys::window().and_then(|w| w.document()) else { return; };
+        if on { if let Some(el) = d.document_element() { let _ = el.request_fullscreen(); } } else if d.fullscreen_element().is_some() { d.exit_fullscreen(); }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    FULL_REQ.store(if on { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+}
+/// is the game filling the screen right now? (the player can also leave fullscreen with the browser's own keys)
+pub fn is_fullscreen() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    { web_sys::window().and_then(|w| w.document()).is_some_and(|d| d.fullscreen_element().is_some()) }
+    #[cfg(not(target_arch = "wasm32"))]
+    { FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed) }
+}
+#[cfg(not(target_arch = "wasm32"))]
+static FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// desktop: a pending [`fullscreen`] request (0 none, 1 off, 2 on)
+#[cfg(not(target_arch = "wasm32"))]
+static FULL_REQ: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 /// which renderer runs the game: "webgpu", "webgl2" or "native"
 pub fn backend() -> String {
     #[cfg(target_arch = "wasm32")]
@@ -202,7 +230,7 @@ pub fn reload() {
 }
 
 /// a command for the game: from the page (`BBATEST.cmd`), a test, or the game's own menus.
-/// Understood here: "lock" 1/0 (pointer lock), "sens" <float>, "pause" 1/0, "quality" low/high
+/// Understood here: "lock" 1/0 (pointer lock), "setting" <name> <value> (see [`Settings::set`])
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen)]
 pub fn ui_command(cmd: String, arg: String) { bus().cmds.push((cmd, arg)); }
 /// the same, from Rust
@@ -218,10 +246,11 @@ pub struct BridgePlugin;
 impl Plugin for BridgePlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<UiCmd>().add_message::<Toast>().add_message::<FloatText>().add_message::<Sfx>().add_message::<GameEvent>()
-            .init_resource::<Shell>().init_resource::<Hud>().init_resource::<View>()
-            .add_systems(PreUpdate, drain.in_set(BusSet).after(bevy::input::InputSystems));
+            .init_resource::<Shell>().init_resource::<Hud>().init_resource::<View>().insert_resource(settings::load())
+            .add_systems(PreUpdate, drain.in_set(BusSet).after(bevy::input::InputSystems))
+            .add_systems(Last, settings::save);
         #[cfg(not(target_arch = "wasm32"))]
-        app.add_systems(PostUpdate, grab_mouse);
+        app.init_resource::<GrabNow>().add_systems(PostUpdate, (grab_mouse, fill_screen));
     }
 }
 
@@ -234,7 +263,24 @@ struct Out<'w> {
     events: MessageWriter<'w, GameEvent>,
 }
 
-fn drain(mut out: Out, mut shell: ResMut<Shell>, mut hud: ResMut<Hud>, mut view: ResMut<View>) {
+/// desktop: capture the mouse right away (no click needed, unlike the browser)
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Resource, Default)]
+struct GrabNow(bool);
+#[cfg(not(target_arch = "wasm32"))]
+fn fill_screen(mut win: Query<&mut Window, With<bevy::window::PrimaryWindow>>) {
+    use bevy::window::{MonitorSelection, WindowMode};
+    let Ok(mut w) = win.single_mut() else { return; };
+    match FULL_REQ.swap(0, std::sync::atomic::Ordering::Relaxed) {
+        2 => w.mode = WindowMode::BorderlessFullscreen(MonitorSelection::Current),
+        1 => w.mode = WindowMode::Windowed,
+        _ => {}
+    }
+    FULLSCREEN.store(w.mode != WindowMode::Windowed, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn drain(mut out: Out, mut shell: ResMut<Shell>, mut hud: ResMut<Hud>, mut view: ResMut<View>, mut set: ResMut<Settings>,
+    #[cfg(not(target_arch = "wasm32"))] mut grab_now: ResMut<GrabNow>) {
     let b = std::mem::take(&mut *bus());
     hud.fresh = false;
     if let Some(h) = b.hud && let Ok(v) = serde_json::from_str(&h) { hud.data = v; hud.fresh = true; }
@@ -243,13 +289,13 @@ fn drain(mut out: Out, mut shell: ResMut<Shell>, mut hud: ResMut<Hud>, mut view:
         shell.want_capture = on;
         #[cfg(target_arch = "wasm32")]
         js_capture(on);
+        #[cfg(not(target_arch = "wasm32"))]
+        { grab_now.0 = on; }
     }
     for (cmd, arg) in b.cmds {
         match cmd.as_str() {
             "lock" => shell.locked = arg == "1",
-            "sens" => if let Ok(v) = arg.parse::<f32>() { shell.sens = v; },
-            "pause" => shell.paused = arg == "1",
-            "quality" => shell.low = arg == "low",
+            "setting" => if let Some((k, v)) = arg.split_once(' ') && !set.set(k, v.trim()) { warn!("setting: can't set {k} to {v}"); },
             _ => {}
         }
         out.cmds.write(UiCmd { cmd, arg });
@@ -264,11 +310,11 @@ fn drain(mut out: Out, mut shell: ResMut<Shell>, mut hud: ResMut<Hud>, mut view:
 
 /// desktop: a click captures the mouse when the game wants it (like the browser's pointer lock), Esc releases it
 #[cfg(not(target_arch = "wasm32"))]
-fn grab_mouse(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, mut shell: ResMut<Shell>,
+fn grab_mouse(mouse: Res<ButtonInput<MouseButton>>, keys: Res<ButtonInput<KeyCode>>, mut shell: ResMut<Shell>, mut now: ResMut<GrabNow>,
     mut cur: Query<&mut bevy::window::CursorOptions, With<bevy::window::PrimaryWindow>>) {
     use bevy::window::CursorGrabMode;
     let Ok(mut c) = cur.single_mut() else { return; };
-    let grab = shell.want_capture && !shell.locked && mouse.just_pressed(MouseButton::Left);
+    let grab = shell.want_capture && !shell.locked && (mouse.just_pressed(MouseButton::Left) || std::mem::take(&mut now.0));
     let release = shell.locked && (keys.just_pressed(KeyCode::Escape) || !shell.want_capture);
     if grab {
         // Windows can't lock the cursor in place, only confine it; raw mouse motion still arrives either way

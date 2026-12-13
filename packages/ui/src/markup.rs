@@ -132,8 +132,6 @@ pub fn parse(src: &str) -> Vec<Span> {
     out
 }
 
-/// markup -> plain text (for logs, accessibility, the window title)
-pub fn plain(src: &str) -> String { parse(src).into_iter().map(|s| s.text).collect() }
 
 #[cfg(test)]
 mod tests {
@@ -148,6 +146,6 @@ mod tests {
         assert!(s[2].style.small);
         let s = parse("a <span style=\"color:#ff6a4d\">red</span> <b>bold</b><br>x");
         assert_eq!(s[1].style.color, css_color("#ff6a4d"));
-        assert_eq!(plain("<h4>Quest</h4><div class=\"sub\">go</div>"), "Quest\ngo");
+        assert_eq!(parse("<h4>Quest</h4><div class=\"sub\">go</div>").into_iter().map(|s| s.text).collect::<String>(), "Quest\ngo");
     }
 }
