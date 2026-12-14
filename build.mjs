@@ -70,7 +70,7 @@ export function publishDist(root = ROOT, dist = DIST, { push = false } = {}) {
 }
 
 /** a game folder: game.json plus where it lives */
-export function readGame(dir) { return { slug: path.basename(dir), dir, ...j(path.join(dir, 'game.json')) }; }
+export function readGame(dir) { const g = j(path.join(dir, 'game.json')); return { slug: g.slug || path.basename(dir), dir, ...g }; }
 export function games(filter = []) {
   const dir = path.join(ROOT, 'games');
   return fs.readdirSync(dir).filter(g => fs.existsSync(path.join(dir, g, 'game.json')) && (!filter.length || filter.includes(g)))
@@ -79,7 +79,7 @@ export function games(filter = []) {
 
 function run(cmd, args, opts = {}) {
   return new Promise(res => {
-    const p = spawn(cmd, args, { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], shell: process.platform === 'win32', ...opts, env: { ...process.env, ...(opts.env || {}) } });
+    const p = spawn(cmd, args, { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'], ...opts, env: { ...process.env, ...(opts.env || {}) } });
     p.on('close', code => res(code === 0));
   });
 }
@@ -139,10 +139,10 @@ const ownCrates = file => [...fs.readFileSync(file, 'utf8').matchAll(/\[profile\
  * publishing). `cwd`: where cargo runs (the arcade, or a game's own repository); `profiles`: the file that defines
  * the fast profile there.
  */
-export async function buildWasm(g, renderer, { profile = 'fast', dev = false, checks = true, out = path.join(DIST, 'games', g.slug, renderer), cwd = ROOT, profiles = path.join(ROOT, 'Cargo.toml') } = {}) {
+export async function buildWasm(g, renderer, { profile = 'fast', dev = false, checks = true, out = path.join(DIST, 'games', g.slug, renderer), cwd = ROOT, profiles = path.join(ROOT, 'Cargo.toml'), targetRoot = path.join(ROOT, 'target') } = {}) {
   const t0 = Date.now();
   const off = profile === 'fast' && !checks ? ownCrates(profiles).flatMap(c => ['--config', `profile.fast.package.${c}.debug-assertions=false`]) : [];
-  const target = path.join(cwd, 'target', renderer);
+  const target = path.join(targetRoot, renderer);
   const ok = await run('cargo', ['build', '--profile', profile, '--target', 'wasm32-unknown-unknown', '-p', g.crate, '--features', renderer, '--quiet', ...off],
     { cwd, env: { CARGO_TARGET_DIR: target } });
   if (!ok) return false;
@@ -214,7 +214,9 @@ export async function buildGameSite({ gameDir, dist, only = null, release = fals
   fs.writeFileSync(path.join(dist, 'index.html'), hostPage(g, { up: '', home: CONFIG.url || '../' }));
   const { renderers, profile } = plan(g, { only, release });
   console.log(`${g.title || g.slug}: ${renderers.join(' + ')} (${profile}${dev ? ', dev' : ''}${checks ? '' : ', no checks'})`);
-  const res = await Promise.all(renderers.map(r => buildWasm(g, r, { profile, dev, checks, out: path.join(dist, r), cwd: gameDir, profiles: path.join(gameDir, '.cargo', 'config.toml') })));
+  // cargo's target folder: the arcade's when the game is its submodule (the engine is compiled once), else the game's
+  const targetRoot = JSON.parse(execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], { cwd: gameDir, encoding: 'utf8', maxBuffer: 1 << 26 })).target_directory;
+  const res = await Promise.all(renderers.map(r => buildWasm(g, r, { profile, dev, checks, out: path.join(dist, r), cwd: gameDir, profiles: path.join(gameDir, '.cargo', 'config.toml'), targetRoot })));
   const ok = res.every(Boolean);
   console.log(ok ? `built ${path.relative(gameDir, dist)}/ in ${((Date.now() - t0) / 1000).toFixed(1)}s` : 'build FAILED');
   return ok;

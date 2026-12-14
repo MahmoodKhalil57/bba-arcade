@@ -1,8 +1,0 @@
-# build output: dist/ is a checkout of this repository's `main` branch (build.mjs writes it, publish.mjs commits it)
-target/
-dist/
-# desktop saves and settings written when you run the game natively
-*_save.json
-*_name.json
-*_keys.json
-bba_settings.json

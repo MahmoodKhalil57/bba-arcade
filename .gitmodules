@@ -1,0 +1,4 @@
+[submodule "games/dam"]
+	path = games/dam
+	url = https://github.com/MahmoodKhalil57/dam.git
+	branch = source

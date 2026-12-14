@@ -18,9 +18,9 @@ Both are checked out at once: the repo folder is `source`, and `dist/` (ignored 
 ## Layout
 
 ```
-games/<slug>/
+games/<slug>/        a game: its own repository, as a git submodule (see Games as submodules)
   game.json          title, crate name, renderers, loader colours
-  game/              the game: one Rust crate (HUD, menus and sounds included)
+  Cargo.toml, src/   the game: one Rust crate (HUD, menus and sounds included); tests/: its headless tests
 packages/            reusable Rust crates every game builds on (see packages/README.md)
   web/host.html      the one page template every game is served with
   signal-worker/     Cloudflare Worker: optional co-op signaling server (default is a public relay)
@@ -104,6 +104,24 @@ terminal (`node tools/brp.mjs`). See [tools/README.md](tools/README.md).
 1. `games/<slug>/game.json`: `{ "title": "…", "crate": "<crate>", "renderers": ["webgpu", "webgl2"] }` (optional `bg` and `accent` colour the loader).
 2. `games/<slug>/`: the game's crate next to game.json, with `webgpu` / `webgl2` features (copy DAM's `Cargo.toml` and `.cargo/config.toml`), ideally in its own repository added as a git submodule (see **Games as submodules**). Its `main` is `ArcadeApp { title, clear, gravity, sounds, controls }.run(add_your_plugins)` (see DAM's `lib.rs` / `main.rs`: the game is a library, so its headless tests can build it too). Read input through `bba_input::Controls`, so the pause menu can rebind it.
 3. Add a card to the `GAMES` list in `site/index.html`.
+
+## Games as submodules
+
+Each game is its own repository, checked out here as a git submodule (`games/dam` is
+[MahmoodKhalil57/dam](https://github.com/MahmoodKhalil57/dam)). A game is published in two places:
+
+- **In the arcade**, at `/bba-arcade/games/<slug>/`, from whatever submodule commit the arcade records. To take a
+  game's latest work: `git submodule update --remote games/dam`, commit the new pointer, `node publish.mjs --push`.
+- **On its own**, at `/<repo>/` (DAM: https://mahmoodkhalil57.github.io/dam/), when its maintainer runs
+  `node publish.mjs --push` in the game's repository. The same `source` / `main` + `dist/` worktree setup as here.
+
+A game's `Cargo.toml` takes the arcade packages from this repository through git; here, `[patch]` in the root
+`Cargo.toml` points them at the local `packages/`, so editing a package and the game together just works. A game's
+build.mjs asks cargo where those packages are and uses this repository's build.mjs from there, so the build tools
+stay in one place. Clone with `git clone --recurse-submodules` (or run `git submodule update --init` after cloning).
+
+Working on a game from inside the arcade: `games/dam` is a normal checkout of the game's repository. Commit and push
+there first, then commit the new submodule pointer here.
 
 ## Co-op
 
