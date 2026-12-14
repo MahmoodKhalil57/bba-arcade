@@ -1,12 +1,19 @@
 // co-op: two browsers, one hosts a room and one joins it. Checks the handshake, names, that both see the same
 // world, guest movement and grabs going through the host, coins / dam / raids / travel staying in sync, and leaving.
-// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787]
+// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787] [--net=lan|nat|strict]
 // The handshake goes over the public MQTT relay unless --signal points at a signal worker
 // (`npm run dev` in packages/signal-worker serves one on 127.0.0.1:8787).
+// --net plays the two browsers as if they were on different networks, all on this machine:
+//   lan    (default) same network: peers may use each other's local addresses
+//   nat    different home networks: local addresses are dropped, only the public (STUN) ones are tried
+//          (this machine's router has to loop them back, which most do)
+//   strict a phone network / strict NAT: no direct path at all, only a TURN relay can connect them
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { serve, launch, drive, checks, gameUrl, log, W } from './lib.mjs';
+import { serve, launch, drive, checks, gameUrl, log, W, opt } from './lib.mjs';
+const NET = opt('net', 'lan');
+if (!['lan', 'nat', 'strict'].includes(NET)) { console.error(`--net=${NET}: one of lan, nat, strict`); process.exit(2); }
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out', 'coop'); fs.mkdirSync(out, { recursive: true });
 const srv = await serve();
 // both pages stay active side by side, and WebRTC may use local addresses
@@ -15,10 +22,38 @@ const chk = checks(), ok = chk.ok;
 async function mk(tag) {
   const page = await (await browser.newContext({ viewport: { width: 960, height: 540 } })).newPage();
   const d = drive(page, out, `[${tag}] `);
+  await page.addInitScript(simulateNetwork, NET);
   await page.goto(gameUrl(srv.base), { waitUntil: 'commit' });
   /** wait until a UI text matches */
   const uiHas = async (re, ms = 3000) => { const t0 = Date.now(); for (;;) { const t = (await d.ui()).texts.find(x => re.test(x)); if (t) return t; if (Date.now() - t0 > ms) return ''; await W(250); } };
   return { ...d, uiHas, net: () => d.get('netstate'), st3: () => d.get('state3') };
+}
+/** runs in the page: wraps RTCPeerConnection to play `net` (see the top) and records what ICE did in `BBANET` */
+function simulateNetwork(net) {
+  const P = window.RTCPeerConnection; if (!P) return;
+  const log = /** @type {any} */ (window).BBANET = { local: [], remote: [], dropped: 0, states: [] };
+  const type = c => (/ typ (\w+)/.exec(c || '') || [])[1] || '?';
+  const keep = c => net !== 'nat' || type(c) !== 'host';
+  window.RTCPeerConnection = class extends P {
+    constructor(cfg = {}, ...r) {
+      super(net === 'strict' ? { ...cfg, iceTransportPolicy: 'relay' } : cfg, ...r);
+      this.addEventListener('icecandidate', e => { if (e.candidate) log.local.push(type(e.candidate.candidate)); });
+      this.addEventListener('iceconnectionstatechange', () => log.states.push(this.iceConnectionState));
+    }
+    addIceCandidate(c, ...r) {
+      const line = c && (c.candidate ?? c);
+      if (typeof line === 'string' && line) { log.remote.push(type(line)); if (!keep(line)) { log.dropped++; return Promise.resolve(); } }
+      return super.addIceCandidate(c, ...r);
+    }
+    setRemoteDescription(d, ...r) {
+      if (d && d.sdp) {
+        const lines = d.sdp.split('\r\n'), cands = lines.filter(l => l.startsWith('a=candidate'));
+        log.remote.push(...cands.map(type)); log.dropped += cands.filter(l => !keep(l)).length;
+        if (net === 'nat') d = { type: d.type, sdp: lines.filter(l => !l.startsWith('a=candidate') || keep(l)).join('\r\n') };
+      }
+      return super.setRemoteDescription(d, ...r);
+    }
+  };
 }
 async function done() {
   const errs = [...A.errs, ...B.errs];
@@ -45,8 +80,8 @@ ok(!!(await B.uiHas(/nobody is hosting/, 6000)), 'guest: wrong code says nobody 
 const tJ = Date.now();
 await B.cmd('type', 'code ' + code.toLowerCase()); await B.cmd('press', 'join');
 const joined = await B.until(() => { BBATEST.cmd('netstate'); return BBATEST.EV.netstate && BBATEST.EV.netstate.welcomed; }, 30000);
-ok(joined, 'guest: WebRTC connected and the host welcomed us', `${((Date.now() - tJ) / 1000).toFixed(1)}s`);
-if (!joined) { log(B.logs.slice(-20).join('\n')); log(A.logs.slice(-20).join('\n')); await done(); }
+ok(joined, `guest: WebRTC connected (--net=${NET}) and the host welcomed us`, `${((Date.now() - tJ) / 1000).toFixed(1)}s`);
+if (!joined) { for (const [n, X] of [['host', A], ['guest', B]]) log(`   ${n} ICE:`, JSON.stringify(await X.ev(() => /** @type {any} */ (window).BBANET))); log(B.logs.slice(-20).join('\n')); log(A.logs.slice(-20).join('\n')); await done(); }
 await B.cmd('lock', '1');
 await W(3000);
 let na = await A.net(), nb = await B.net();

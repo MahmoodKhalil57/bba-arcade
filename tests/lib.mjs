@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const flag = n => process.argv.find(a => a === `--${n}` || a.startsWith(`--${n}=`));
-const opt = (n, d) => { const a = flag(n); return a && a.includes('=') ? a.slice(n.length + 3) : d; };
+export const opt = (n, d) => { const a = flag(n); return a && a.includes('=') ? a.slice(n.length + 3) : d; };
 
 export const which = flag('gl') ? 'gl' : flag('glhw') ? 'glhw' : 'gpu';
 export const dist = path.resolve(opt('dist', path.join(here, '..', 'dist')));
