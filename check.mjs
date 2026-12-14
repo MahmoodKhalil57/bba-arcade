@@ -18,7 +18,7 @@ const games = fs.readdirSync(path.join(ROOT, 'games')).filter(g => fs.existsSync
   .map(g => JSON.parse(fs.readFileSync(path.join(ROOT, 'games', g, 'game.json'), 'utf8')).crate || g);
 const have = cmd => spawnSync(cmd, ['--version'], { stdio: 'ignore' }).status === 0;
 
-/** @typedef {{ name: string, cmd?: string, args?: string[], env?: Record<string, string> }} Step */
+/** @typedef {{ name: string, cmd?: string, args?: string[], env?: Record<string, string>, run?: () => boolean }} Step */
 /** @type {(name: string, cmd: string, args: string[], env?: Record<string, string>) => Step} */
 const step = (name, cmd, args, env) => ({ name, cmd, args, env });
 const skip = name => [{ name }];
@@ -26,8 +26,30 @@ const features = games.map(g => `${g}/dyn`).join(',');
 const noChecks = [...fs.readFileSync(path.join(ROOT, 'Cargo.toml'), 'utf8').matchAll(/\[profile\.fast\.package\.([\w-]+)\]/g)]
   .flatMap(m => ['--config', `profile.fast.package.${m[1]}.debug-assertions=false`]);
 
+/**
+ * Text broken by a wrong encoding round trip (UTF-8 read as Windows-1252 and written back: a middle dot comes back
+ * as two characters, A-circumflex and the dot).
+ * Some Windows tools do that silently; this finds it in every tracked file of the arcade and its game submodules.
+ */
+function mojibake() {
+  const marks = ['\u00c2\u00b7', '\u00c2\u00a0', '\u00c3\u0097', '\u00e2\u20ac', '\u00e2\u2020', '\u00c2\u00b0'];
+  const repos = ['.', ...games.map(g => path.join('games', g)).filter(d => fs.existsSync(path.join(ROOT, d, '.git')))];
+  const bad = [];
+  for (const r of repos) {
+    for (const f of spawnSync('git', ['-C', r, 'ls-files'], { cwd: ROOT, encoding: 'utf8' }).stdout.split('\n').filter(Boolean)) {
+      const p = path.join(ROOT, r, f);
+      if (!/\.(rs|mjs|js|ts|md|html|toml|json|css|sh|wesl|wgsl|txt|yml)$/.test(f) || !fs.existsSync(p)) continue;
+      const s = fs.readFileSync(p, 'utf8');
+      if (marks.some(m => s.includes(m))) bad.push(path.join(r, f));
+    }
+  }
+  if (bad.length) console.log(`double-encoded text (save as UTF-8, or undo the tool that rewrote it):\n  ${bad.join('\n  ')}`);
+  return bad.length === 0;
+}
+
 /** @type {Step[]} */
 const steps = [
+  { name: 'text encoding', run: mojibake },
   step('clippy (desktop)', 'cargo', ['clippy', '--workspace', '--all-targets', '--features', features, '--profile', 'fast', '--', '-D', 'warnings']),
   // the browser build as it is published: without our debug assertions (build.mjs `checks: false`)
   ...games.map(g => step(`clippy (wasm as published, ${g})`, 'cargo', ['clippy', '--target', 'wasm32-unknown-unknown', '-p', g, '--features', 'webgpu', '--profile', 'fast', ...noChecks, '--', '-D', 'warnings'])),
@@ -40,7 +62,8 @@ const steps = [
 ];
 
 const t0 = Date.now();
-for (const { name, cmd, args, env } of steps) {
+for (const { name, cmd, args, env, run } of steps) {
+  if (run) { console.log(`\n== ${name}`); if (!run()) { console.log(`\nFAILED: ${name}`); process.exit(1); } console.log('   ok'); continue; }
   if (!cmd) { console.log(`-- ${name}`); continue; }
   console.log(`\n== ${name}`);
   const t = Date.now();
