@@ -35,23 +35,23 @@ function simulateNetwork(net) {
   const type = c => (/ typ (\w+)/.exec(c || '') || [])[1] || '?';
   const keep = c => net !== 'nat' || type(c) !== 'host';
   window.RTCPeerConnection = class extends P {
-    constructor(cfg = {}, ...r) {
-      super(net === 'strict' ? { ...cfg, iceTransportPolicy: 'relay' } : cfg, ...r);
+    constructor(cfg = {}) {
+      super(net === 'strict' ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
       this.addEventListener('icecandidate', e => { if (e.candidate) log.local.push(type(e.candidate.candidate)); });
       this.addEventListener('iceconnectionstatechange', () => log.states.push(this.iceConnectionState));
     }
-    addIceCandidate(c, ...r) {
+    addIceCandidate(c) {
       const line = c && (c.candidate ?? c);
       if (typeof line === 'string' && line) { log.remote.push(type(line)); if (!keep(line)) { log.dropped++; return Promise.resolve(); } }
-      return super.addIceCandidate(c, ...r);
+      return super.addIceCandidate(c);
     }
-    setRemoteDescription(d, ...r) {
+    setRemoteDescription(d) {
       if (d && d.sdp) {
         const lines = d.sdp.split('\r\n'), cands = lines.filter(l => l.startsWith('a=candidate'));
         log.remote.push(...cands.map(type)); log.dropped += cands.filter(l => !keep(l)).length;
         if (net === 'nat') d = { type: d.type, sdp: lines.filter(l => !l.startsWith('a=candidate') || keep(l)).join('\r\n') };
       }
-      return super.setRemoteDescription(d, ...r);
+      return super.setRemoteDescription(d);
     }
   };
 }
@@ -81,7 +81,7 @@ const tJ = Date.now();
 await B.cmd('type', 'code ' + code.toLowerCase()); await B.cmd('press', 'join');
 const joined = await B.until(() => { BBATEST.cmd('netstate'); return BBATEST.EV.netstate && BBATEST.EV.netstate.welcomed; }, 30000);
 ok(joined, `guest: WebRTC connected (--net=${NET}) and the host welcomed us`, `${((Date.now() - tJ) / 1000).toFixed(1)}s`);
-if (!joined) { for (const [n, X] of [['host', A], ['guest', B]]) log(`   ${n} ICE:`, JSON.stringify(await X.ev(() => /** @type {any} */ (window).BBANET))); log(B.logs.slice(-20).join('\n')); log(A.logs.slice(-20).join('\n')); await done(); }
+if (!joined) { for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest', B]])) log(`   ${n} ICE:`, JSON.stringify(await X.ev(() => /** @type {any} */ (window).BBANET))); log(B.logs.slice(-20).join('\n')); log(A.logs.slice(-20).join('\n')); await done(); }
 await B.cmd('lock', '1');
 await W(3000);
 let na = await A.net(), nb = await B.net();
