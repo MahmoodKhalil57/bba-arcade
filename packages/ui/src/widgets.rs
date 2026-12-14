@@ -95,7 +95,8 @@ struct SliderKnob;
 pub struct Modal;
 
 /// the visible modals right now
-fn modals(q: &Query<(Entity, &InheritedVisibility), With<Modal>>) -> Vec<Entity> { q.iter().filter(|(_, v)| v.get()).map(|(e, _)| e).collect() }
+/// the modals on screen right now (a `Display::None` modal keeps its visibility, so its laid-out size is what counts)
+fn modals(q: &Query<(Entity, &ComputedNode, &InheritedVisibility), With<Modal>>) -> Vec<Entity> { q.iter().filter(|(_, n, v)| v.get() && n.size().x > 0.0).map(|(e, ..)| e).collect() }
 /// is `e` usable: no modal is up, or it sits inside one
 fn usable(e: Entity, modals: &[Entity], up: &Query<&ChildOf>) -> bool {
     if modals.is_empty() { return true; }
@@ -174,7 +175,7 @@ struct Down(Option<Entity>);
 fn pointer(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<PrimaryWindow>>, shell: Res<Shell>,
     btns: Query<(Entity, &Btn, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, Has<Disabled>)>,
     mut fields: Query<(Entity, &mut TextField, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
-    modal: Query<(Entity, &InheritedVisibility), With<Modal>>, up: Query<&ChildOf>,
+    modal: Query<(Entity, &ComputedNode, &InheritedVisibility), With<Modal>>, up: Query<&ChildOf>,
     mut down: Local<Down>, mut out: MessageWriter<Clicked>) {
     if shell.locked { return; }
     let Some(p) = win.single().ok().and_then(|w| w.physical_cursor_position()) else { return; };
@@ -192,7 +193,7 @@ fn pointer(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<Primar
 /// drag a slider (a click on its track jumps there)
 fn sliders(mouse: Res<ButtonInput<MouseButton>>, win: Query<&Window, With<PrimaryWindow>>, shell: Res<Shell>,
     mut q: Query<(Entity, &mut Slider, &ComputedNode, &UiGlobalTransform, &InheritedVisibility)>,
-    modal: Query<(Entity, &InheritedVisibility), With<Modal>>, up: Query<&ChildOf>, mut drag: Local<Option<Entity>>, mut out: MessageWriter<Slid>) {
+    modal: Query<(Entity, &ComputedNode, &InheritedVisibility), With<Modal>>, up: Query<&ChildOf>, mut drag: Local<Option<Entity>>, mut out: MessageWriter<Slid>) {
     if shell.locked || !mouse.pressed(MouseButton::Left) { *drag = None; return; }
     let Some(p) = win.single().ok().and_then(|w| w.physical_cursor_position()) else { return; };
     if mouse.just_pressed(MouseButton::Left) { let m = modals(&modal); *drag = q.iter().find(|(e, _, n, t, v)| hit(n, t, v, p) && usable(*e, &m, &up)).map(|x| x.0); }
@@ -332,14 +333,18 @@ fn rings(mut q: Query<(&Ring, &mut Node), Changed<Ring>>) {
 /// the `ui` command: what's on screen, as text (for tests)
 fn dump(mut ev: MessageReader<UiTest>, rich: Query<(&Children, &ComputedNode, &InheritedVisibility), With<crate::Rich>>, spans: Query<&TextSpan>,
     texts: Query<(&Text, &ComputedNode, &InheritedVisibility), Without<crate::Rich>>,
-    btns: Query<(&Btn, &ComputedNode, &InheritedVisibility, Has<Disabled>)>, fields: Query<&TextField>, sliders: Query<(&Slider, &ComputedNode, &InheritedVisibility)>) {
+    btns: Query<(&Btn, &ComputedNode, &UiGlobalTransform, &InheritedVisibility, Has<Disabled>)>, fields: Query<(&TextField, &ComputedNode, &UiGlobalTransform)>,
+    sliders: Query<(&Slider, &ComputedNode, &InheritedVisibility)>, win: Query<&Window, With<PrimaryWindow>>) {
     if !ev.read().any(|c| *c == UiTest::Dump) { return; }
     let shown = |n: &ComputedNode, v: &InheritedVisibility| v.get() && n.size().x > 0.0;
     // rich text as drawn (key hints resolved), not as written
     let mut out: Vec<String> = rich.iter().filter(|(_, n, v)| shown(n, v)).map(|(k, _, _)| k.iter().filter_map(|s| spans.get(s).ok()).map(|s| s.0.as_str()).collect::<String>()).collect();
     out.extend(texts.iter().filter(|(t, n, v)| shown(n, v) && !t.0.is_empty()).map(|(t, _, _)| t.0.clone()));
-    let b: Vec<_> = btns.iter().filter(|(_, n, v, _)| shown(n, v)).map(|(b, _, _, d)| serde_json::json!({ "id": b.id, "on": !d })).collect();
-    let f: Vec<_> = fields.iter().map(|f| serde_json::json!({ "id": f.id, "value": f.value })).collect();
+    // where to click, in page (CSS) pixels: tests use these to click with the real mouse
+    let scale = win.single().map_or(1.0, Window::scale_factor);
+    let at = |t: &UiGlobalTransform| { let c = t.translation / scale; [c.x.round(), c.y.round()] };
+    let b: Vec<_> = btns.iter().filter(|(_, n, _, v, _)| shown(n, v)).map(|(b, _, t, _, d)| serde_json::json!({ "id": b.id, "on": !d, "at": at(t) })).collect();
+    let f: Vec<_> = fields.iter().map(|(f, _, t)| serde_json::json!({ "id": f.id, "value": f.value, "at": at(t) })).collect();
     let s: Vec<_> = sliders.iter().filter(|(_, n, v)| shown(n, v)).map(|(s, _, _)| serde_json::json!({ "id": s.id, "value": s.value })).collect();
     bba_web::event("ui", &serde_json::json!({ "texts": out, "buttons": b, "fields": f, "sliders": s }).to_string());
 }

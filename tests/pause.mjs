@@ -21,7 +21,13 @@ await boot();
 let u = await ui();
 ok(has(u, 'pm_settings'), 'title has a Settings button');
 ok(!!txt(u, /\[E\] Grab/), 'title key hints come from the keymap', txt(u, /Grab/));
-await cmd('press', 'play'); await W(500);
+// the real mouse, as a player uses it: click the name field, type, click Play
+const at = id => (u.buttons.find(b => b.id === id) || u.fields.find(f => f.id === id) || {}).at;
+await page.mouse.click(...at('name')); await page.keyboard.type('Clicky'); await W(200);
+u = await ui();
+ok(u.fields.find(f => f.id === 'name')?.value === 'Clicky', 'a mouse click focuses the name field and typing fills it', u.fields.find(f => f.id === 'name')?.value);
+await page.mouse.click(...at('play')); await W(800);
+ok(await ev(() => BBATEST.mode) === 'play', 'a mouse click on Play starts the game');
 await cmd('lock', '1'); await W(1500);
 u = await ui();
 ok(!has(u, 'pm_resume'), 'no menu while playing');
