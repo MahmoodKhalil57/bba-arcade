@@ -40,7 +40,7 @@ const c5b = s.dam.cols[5];
 ok(c5b[1] > 0.2 && c5b[0] < 5, 'silt: over time loose twigs pack into mud', `twigs ${c5b[0].toFixed(2)}, mud ${c5b[1].toFixed(2)}, leak ${c5b[4].toFixed(2)}`);
 // ---- 5. eroding: mud with no twigs washes away
 await cmd('damcol', '7 0 8'); await W(4000); s = await state();
-ok(s.dam.cols[7][1] < 7.9, 'mud with nothing holding it erodes', `mud ${s.dam.cols[7][1].toFixed(2)}`);
+ok(s.dam.cols[7][1] < 7.9, 'mud with nothing holding it slumps off', `mud ${s.dam.cols[7][1].toFixed(2)}`);
 await cmd('damall', '1.5 1.5'); await cmd('hurtall', '99999'); await W(1500);
 // ---- 6. chew a log into twigs
 await cmd('tp', '-30 g 30'); await W(400); s = await state();
