@@ -43,6 +43,8 @@ const SOUND: &str = "pm_sound";
 const RESET_KEYS: &str = "pm_reset_keys";
 const RELAY_OPEN: &str = "pm_relay_open";
 const RELAY_PASTE: &str = "pm_relay_paste";
+const RELAY_NEXT: &str = "pm_relay_next";
+const RELAY_BACK: &str = "pm_relay_back";
 const RELAY_FORGET: &str = "pm_relay_forget";
 fn switch_id(s: Switch) -> String { format!("pm_set_{}", s.name()) }
 fn level_id(l: Level) -> String { format!("pm_set_{}", l.name()) }
@@ -59,7 +61,7 @@ struct MenuSt { page: Page, tab: Tab, opened_at: f32, was_locked: bool }
 
 /// the relay setup: the codes pasted so far, the check with Cloudflare, whether a key is saved
 #[derive(Resource, Default)]
-struct RelaySt { codes: Vec<String>, checking: Option<Task<Result<TurnKey, String>>>, saved: bool }
+struct RelaySt { step: usize, codes: Vec<String>, checking: Option<Task<Result<TurnKey, String>>>, saved: bool }
 
 #[derive(Component)]
 struct Root;
@@ -88,6 +90,15 @@ struct RelayStatus;
 /// the two setup steps (hidden while a relay is on)
 #[derive(Component)]
 struct RelaySetup;
+/// one step of the setup walkthrough (an index into [`STEPS`])
+#[derive(Component)]
+struct RelayStep(usize);
+/// "Step 2 of 4"
+#[derive(Component)]
+struct StepCount;
+/// the walkthrough's Back / Next
+#[derive(Component)]
+struct StepNav(&'static str);
 /// what the last check said
 #[derive(Component)]
 struct RelayMsg;
@@ -171,26 +182,47 @@ fn build_menu(mut cmd: Commands, th: Res<Theme>, cfg: Res<PauseMenu>, set: Res<S
         });
 }
 
+/// the relay walkthrough, one screen at a time, naming what Cloudflare shows: (title, what to do, its button)
+const STEPS: [(&str, &str, &str, &str); 4] = [
+    ("Sign in to Cloudflare", "This opens Cloudflare in a new tab. Sign in, or sign up for free.", RELAY_OPEN, "Open Cloudflare"),
+    ("Turn on Realtime (first time only)",
+     "If Cloudflare shows <b>Activate Cloudflare Realtime</b>, finish it: free up to 1,000 GB a month (it may ask for a card).<br>Then press the button to go to the relay page.",
+     RELAY_OPEN, "Open the TURN page"),
+    ("Create a key",
+     "On the <b>TURN Server</b> page, click the blue <b>Create</b> button. Type any name (like <i>games</i>) and click <b>Create</b>.<br>\
+      On a different page (like <b>Serverless SFU</b>)? Open Cloudflare's menu (top left) and pick <b>TURN Server</b>.",
+     RELAY_NEXT, "Done, next"),
+    ("Copy the two codes",
+     "Cloudflare now shows <b>two long codes</b>. Copy the first one, come back here and press <b>Paste</b>. Then do the same with the second.",
+     RELAY_PASTE, "Paste"),
+];
+
 /// the Online tab: friends join from any network through a relay on the player's own free Cloudflare account
 fn online(p: &mut ChildSpawnerCommands, th: &Theme) {
     let c = th.c;
     p.spawn(th.text("Play with friends on any network", Face::Bold, 17.0, c.gold));
-    p.spawn(th.rich("If a friend can't join your room, host with a free relay on your own Cloudflare account.", Face::Body, 13.0, c.sub));
+    p.spawn(th.rich("If a friend can't join your room, turn on a free relay. It takes about 2 minutes, once.", Face::Body, 13.0, c.sub));
     p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, min_height: Val::Px(38.0), margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|p| {
         p.spawn((th.rich("", Face::Body, 15.0, c.text), RelayStatus));
         p.spawn((th.button(RELAY_FORGET, "Turn off", BtnLook::Ghost), RelayForget));
     });
-    p.spawn((Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), padding: UiRect::all(Val::Px(12.0)), border: UiRect::all(Val::Px(1.0)),
+    p.spawn((Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::all(Val::Px(1.0)),
         border_radius: BorderRadius::all(Val::Px(12.0)), ..default() }, BorderColor::all(c.line), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)), RelaySetup))
         .with_children(|p| {
-            for (id, label, how) in [(RELAY_OPEN, "1. Open Cloudflare", "Sign in or sign up, then click <b>Create</b>."),
-                (RELAY_PASTE, "2. Paste the codes", "Copy the two codes it shows; paste them here, one at a time is fine.")] {
-                p.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                    p.spawn(th.button(id, label, BtnLook::Solid)).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(200.0));
-                    p.spawn(th.rich(how, Face::Body, 13.0, c.sub));
-                });
+            p.spawn((th.text("", Face::Bold, 12.0, c.sub), StepCount));
+            for (i, (title, how, id, label)) in STEPS.into_iter().enumerate() {
+                p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), align_items: AlignItems::FlexStart, display: Display::None, ..default() }, RelayStep(i)))
+                    .with_children(|p| {
+                        p.spawn(th.text(title, Face::Bold, 18.0, c.text));
+                        p.spawn(th.rich(how, Face::Body, 14.0, c.sub));
+                        p.spawn(th.button(id, label, BtnLook::Solid)).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(220.0));
+                    });
             }
             p.spawn((th.rich("", Face::Body, 13.0, c.text), RelayMsg));
+            p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|p| {
+                p.spawn((th.button(RELAY_BACK, "‹ Previous step", BtnLook::Ghost), StepNav(RELAY_BACK)));
+                p.spawn((th.button(RELAY_NEXT, "Skip ›", BtnLook::Ghost), StepNav(RELAY_NEXT)));
+            });
         });
 }
 
@@ -317,9 +349,12 @@ fn say(q: &mut Query<&mut Rich, With<RelayMsg>>, s: &str) { if let Ok(mut r) = q
 fn relay_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>, menu: Res<MenuSt>, mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
     for c in ev.read() {
         match c.0.as_str() {
-            RELAY_OPEN => bba_web::open_tab(turn::DASHBOARD),
+            // the walkthrough moves on as the player does each step
+            RELAY_OPEN => { bba_web::open_tab(turn::DASHBOARD); st.step = (st.step + 1).min(STEPS.len() - 1); say(&mut msg, ""); }
+            RELAY_NEXT => { st.step = (st.step + 1).min(STEPS.len() - 1); say(&mut msg, ""); }
+            RELAY_BACK => { st.step = st.step.saturating_sub(1); say(&mut msg, ""); }
             RELAY_PASTE => bba_web::paste(),
-            RELAY_FORGET => { turn::forget(); st.saved = false; st.codes.clear(); say(&mut msg, ""); }
+            RELAY_FORGET => { turn::forget(); st.saved = false; st.codes.clear(); st.step = 0; say(&mut msg, ""); }
             _ => {}
         }
     }
@@ -329,12 +364,14 @@ fn relay_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>,
             UiTest::PasteDenied if open => say(&mut msg, "Press <kbd>Ctrl</kbd>+<kbd>V</kbd> instead."),
             UiTest::Paste(text) if open && !st.saved && st.checking.is_none() => {
                 let found = turn::codes(text);
+                // a paste on any step: the player is at the codes
+                st.step = STEPS.len() - 1;
                 if found.is_empty() { say(&mut msg, "That isn't one of the codes. Copy a code from Cloudflare's page."); continue; }
                 for f in found { st.codes.retain(|x| *x != f); st.codes.push(f); }
                 // two codes in one paste come first-to-last; pasted one at a time, the last two count
                 let extra = st.codes.len().saturating_sub(2); st.codes.drain(..extra);
                 if let [a, b] = st.codes.as_slice() { let t = turn::check(a.clone(), b.clone()); st.checking = Some(t); say(&mut msg, "Checking..."); }
-                else { say(&mut msg, "Got one code. Now paste the other."); }
+                else { say(&mut msg, "<b>Got the first code.</b> Now copy the second one and press <b>Paste</b> again."); }
             }
             _ => {}
         }
@@ -352,7 +389,9 @@ fn relay_check(mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>
 }
 
 fn relay_show(mut st: ResMut<RelaySt>, mut started: Local<bool>, mut status: Query<&mut Rich, (With<RelayStatus>, Without<RelayMsg>)>,
-    mut forget: Query<&mut Node, (With<RelayForget>, Without<RelaySetup>)>, mut setup: Query<&mut Node, With<RelaySetup>>) {
+    mut forget: Query<&mut Node, (With<RelayForget>, Without<RelaySetup>)>, mut setup: Query<&mut Node, (With<RelaySetup>, Without<RelayForget>)>,
+    mut steps: Query<(&RelayStep, &mut Node), (Without<RelaySetup>, Without<RelayForget>)>,
+    mut nav: Query<(&StepNav, &mut Node), (Without<RelayStep>, Without<RelaySetup>, Without<RelayForget>)>, mut count: Query<&mut Text, With<StepCount>>) {
     if !*started { *started = true; st.saved = turn::saved().is_some(); }
     if !st.is_changed() { return; }
     let s = if st.saved { "Relay <b>on</b>: friends can join you from any network." } else { "Relay <b>off</b>" };
@@ -360,6 +399,10 @@ fn relay_show(mut st: ResMut<RelaySt>, mut started: Local<bool>, mut status: Que
     let d = |on: bool| if on { Display::Flex } else { Display::None };
     if let Ok(mut n) = forget.single_mut() { n.display = d(st.saved); }
     if let Ok(mut n) = setup.single_mut() { n.display = d(!st.saved); }
+    for (s, mut n) in &mut steps { n.display = d(s.0 == st.step); }
+    // Back from step 2 on; Skip (for someone who already did a step) until the last
+    for (b, mut n) in &mut nav { n.display = d(if b.0 == RELAY_BACK { st.step > 0 } else { st.step + 1 < STEPS.len() && STEPS[st.step].2 != RELAY_NEXT }); }
+    if let Ok(mut t) = count.single_mut() { t.0 = format!("STEP {} OF {}", st.step + 1, STEPS.len()); }
 }
 
 /// each binding button shows its key, or "press a key..." while it waits
