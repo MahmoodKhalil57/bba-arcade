@@ -72,10 +72,10 @@ for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest'
 }
 // ---------------- 1. host opens a room (with their relay, if given)
 if (TURN) {
-  const [id, token] = TURN.split(':');
-  await A.cmd('type', `pm_relay_id ${id}`); await A.cmd('type', `pm_relay_token ${token}`); await A.cmd('press', 'pm_relay_save');
-  ok(await A.until(() => { BBATEST.cmd('ui'); return (BBATEST.EV.ui?.texts || []).some(t => /^Done!/.test(t)); }, 15000), 'host: Cloudflare accepts the relay key',
-    (await A.ui()).texts.find(t => /Cloudflare|paste/.test(t)) || '');
+  await A.cmd('press', 'pm_online'); await A.W(300); await A.cmd('paste', TURN.replace(':', '\n'));
+  ok(await A.until(() => { BBATEST.cmd('ui'); return (BBATEST.EV.ui?.texts || []).some(t => /^Relay on/.test(t)); }, 15000), 'host: Cloudflare accepts the relay key',
+    (await A.ui()).texts.find(t => /codes|Cloudflare|Checking/.test(t)) || '');
+  await A.cmd('press', 'pm_back');
 }
 await A.cmd('type', 'name Hosty'); await A.cmd('press', 'host');
 const roomT = await A.uiHas(/^room [A-Z0-9]{5}/, 10000);

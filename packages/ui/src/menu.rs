@@ -7,13 +7,13 @@
 //! - **Settings** edit [`bba_web::Settings`] and the bba-input [`Keymap`]:
 //!   Display (fullscreen, field of view, shadows, bloom, FPS readout, camera motion), Audio (volume, sound on/off),
 //!   Controls (mouse sensitivity, invert Y, and every control, two bindings each: click one, press the new key),
-//!   Online (a step-by-step setup of the player's own co-op relay: [`bba_net::turn`]).
+//!   Online (the player's own co-op relay, [`bba_net::turn`]: open Cloudflare, paste the codes, done).
 //! - A button with id [`OPEN_SETTINGS`] anywhere opens the settings directly (put one on your title screen);
 //!   [`OPEN_ONLINE`] opens them on the Online tab (for a "friends can't join?" link).
 //! - Opening it over play moves [`Screen`] to `Paused`: a single-player world stops ([`Time<Virtual>`] pauses), and
 //!   so it does while the game waits for the mouse; a co-op world ([`Shell::online`]) keeps running.
 //! - Tests: `pause 1` / `pause 0`, then `press pm_…` / `slide pm_set_volume 0.5`.
-use crate::widgets::{Btn, BtnLook, Clicked, Modal, Scroll, Slid, Slider, TextField, UiTest};
+use crate::widgets::{Btn, BtnLook, Clicked, Modal, Scroll, Slid, Slider, UiTest};
 use crate::{Face, Rich, Theme};
 use bba_net::rooms::Task;
 use bba_net::turn::{self, TurnKey};
@@ -41,13 +41,8 @@ const BACK: &str = "pm_back";
 const FULLSCREEN: &str = "pm_fullscreen";
 const SOUND: &str = "pm_sound";
 const RESET_KEYS: &str = "pm_reset_keys";
-const RELAY_SIGN_UP: &str = "pm_relay_signup";
-const RELAY_DASHBOARD: &str = "pm_relay_dashboard";
-const RELAY_ID: &str = "pm_relay_id";
-const RELAY_TOKEN: &str = "pm_relay_token";
-const PASTE_ID: &str = "pm_relay_paste_id";
-const PASTE_TOKEN: &str = "pm_relay_paste_token";
-const RELAY_SAVE: &str = "pm_relay_save";
+const RELAY_OPEN: &str = "pm_relay_open";
+const RELAY_PASTE: &str = "pm_relay_paste";
 const RELAY_FORGET: &str = "pm_relay_forget";
 fn switch_id(s: Switch) -> String { format!("pm_set_{}", s.name()) }
 fn level_id(l: Level) -> String { format!("pm_set_{}", l.name()) }
@@ -62,9 +57,9 @@ const TABS: [(Tab, &str, &str); 4] = [(Tab::Display, "pm_tab_display", "Display"
 #[derive(Resource, Default)]
 struct MenuSt { page: Page, tab: Tab, opened_at: f32, was_locked: bool }
 
-/// the relay setup: the key being checked with Cloudflare, and whether one is saved
+/// the relay setup: the codes pasted so far, the check with Cloudflare, whether a key is saved
 #[derive(Resource, Default)]
-struct RelaySt { checking: Option<(TurnKey, Task<Result<(), String>>)>, saved: bool }
+struct RelaySt { codes: Vec<String>, checking: Option<Task<Result<TurnKey, String>>>, saved: bool }
 
 #[derive(Component)]
 struct Root;
@@ -87,13 +82,16 @@ struct SliderVal(Level);
 struct KeyBtn(&'static str, usize);
 #[derive(Component)]
 struct ControlsList;
-/// "Relay: not set up / ready"
+/// "Relay: on / off"
 #[derive(Component)]
 struct RelayStatus;
+/// the two setup steps (hidden while a relay is on)
+#[derive(Component)]
+struct RelaySetup;
 /// what the last check said
 #[derive(Component)]
 struct RelayMsg;
-/// shown only while a relay is saved
+/// "Turn off", shown only while a relay is on
 #[derive(Component)]
 struct RelayForget;
 
@@ -173,50 +171,27 @@ fn build_menu(mut cmd: Commands, th: Res<Theme>, cfg: Res<PauseMenu>, set: Res<S
         });
 }
 
-/// a numbered step of the relay setup
-fn step(p: &mut ChildSpawnerCommands, th: &Theme, n: u32, title: &str, how: &str, f: impl FnOnce(&mut ChildSpawnerCommands)) {
-    p.spawn((Node { width: Val::Percent(100.0), column_gap: Val::Px(14.0), padding: UiRect::all(Val::Px(12.0)), margin: UiRect::top(Val::Px(8.0)), border: UiRect::all(Val::Px(1.0)),
-        border_radius: BorderRadius::all(Val::Px(12.0)), ..default() }, BorderColor::all(th.c.line), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18))))
-        .with_children(|p| {
-            p.spawn((Node { width: Val::Px(34.0), height: Val::Px(34.0), flex_shrink: 0.0, justify_content: JustifyContent::Center, align_items: AlignItems::Center, border_radius: BorderRadius::all(Val::Px(99.0)), ..default() },
-                BackgroundColor(th.c.wood), children![th.text(n.to_string(), Face::Display, 18.0, th.c.ink)]));
-            p.spawn(Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(8.0), flex_grow: 1.0, align_items: AlignItems::FlexStart, ..default() }).with_children(|p| {
-                p.spawn(th.text(title, Face::Bold, 16.0, th.c.text));
-                p.spawn(th.rich(how, Face::Body, 13.0, th.c.sub));
-                f(p);
-            });
-        });
-}
-
-/// the Online tab: let friends join from any network, with a relay on the player's own free Cloudflare account
+/// the Online tab: friends join from any network through a relay on the player's own free Cloudflare account
 fn online(p: &mut ChildSpawnerCommands, th: &Theme) {
     let c = th.c;
-    p.spawn(th.text("Let friends join from any network", Face::Bold, 17.0, c.gold));
-    p.spawn(th.rich("Some home and phone networks block direct connections, so a friend can't get into your room. \
-        A relay on your own <b>free Cloudflare account</b> carries the game for them. Only the one who hosts needs it; \
-        the free allowance covers thousands of hours of play a month.", Face::Body, 13.0, c.sub));
-    p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|p| {
+    p.spawn(th.text("Play with friends on any network", Face::Bold, 17.0, c.gold));
+    p.spawn(th.rich("If a friend can't join your room, host with a free relay on your own Cloudflare account.", Face::Body, 13.0, c.sub));
+    p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, min_height: Val::Px(38.0), margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|p| {
         p.spawn((th.rich("", Face::Body, 15.0, c.text), RelayStatus));
-        p.spawn((th.button(RELAY_FORGET, "Remove", BtnLook::Ghost), RelayForget));
+        p.spawn((th.button(RELAY_FORGET, "Turn off", BtnLook::Ghost), RelayForget));
     });
-    step(p, th, 1, "Make a free Cloudflare account", "Already have one? Skip to step 2.", |p| {
-        p.spawn(th.button(RELAY_SIGN_UP, "Open Cloudflare sign-up", BtnLook::Ghost));
-    });
-    step(p, th, 2, "Create a relay key", "On the page that opens, click <b>Create</b>, type any name (like <i>games</i>) and confirm. \
-        Cloudflare then shows two codes, <b>only once</b>: keep that page open for step 3.", |p| {
-        p.spawn(th.button(RELAY_DASHBOARD, "Open Cloudflare's TURN page", BtnLook::Ghost));
-    });
-    step(p, th, 3, "Paste the two codes here", "Copy each code on the Cloudflare page, then press <b>Paste</b> next to its box \
-        (or click the box and press <kbd>Ctrl</kbd>+<kbd>V</kbd>).", |p| {
-        for (id, paste, hint) in [(RELAY_ID, PASTE_ID, "Turn Token ID"), (RELAY_TOKEN, PASTE_TOKEN, "API Token")] {
-            p.spawn(Node { column_gap: Val::Px(8.0), align_items: AlignItems::Center, ..default() }).with_children(|p| {
-                p.spawn(th.field(id, hint, 160, false, 300.0, 14.0));
-                p.spawn(th.button(paste, "Paste", BtnLook::Ghost));
-            });
-        }
-        p.spawn(th.button(RELAY_SAVE, "Check and save", BtnLook::Solid));
-        p.spawn((th.rich("", Face::Body, 13.0, c.sub), RelayMsg));
-    });
+    p.spawn((Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), padding: UiRect::all(Val::Px(12.0)), border: UiRect::all(Val::Px(1.0)),
+        border_radius: BorderRadius::all(Val::Px(12.0)), ..default() }, BorderColor::all(c.line), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)), RelaySetup))
+        .with_children(|p| {
+            for (id, label, how) in [(RELAY_OPEN, "1. Open Cloudflare", "Sign in or sign up, then click <b>Create</b>."),
+                (RELAY_PASTE, "2. Paste the codes", "Copy the two codes it shows; paste them here, one at a time is fine.")] {
+                p.spawn(Node { column_gap: Val::Px(12.0), align_items: AlignItems::Center, ..default() }).with_children(|p| {
+                    p.spawn(th.button(id, label, BtnLook::Solid)).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(200.0));
+                    p.spawn(th.rich(how, Face::Body, 13.0, c.sub));
+                });
+            }
+            p.spawn((th.rich("", Face::Body, 13.0, c.text), RelayMsg));
+        });
 }
 
 fn controls_list(mut cmd: Commands, th: Res<Theme>, keys: Option<Res<Keymap>>, list: Query<Entity, (With<ControlsList>, Without<Children>)>) {
@@ -338,57 +313,53 @@ fn sync(set: Res<Settings>, st: Res<MenuSt>, mut toggles: Query<(&Toggle, &mut B
 
 fn say(q: &mut Query<&mut Rich, With<RelayMsg>>, s: &str) { if let Ok(mut r) = q.single_mut() { r.set_if_neq(Rich(s.into())); } }
 
-fn relay_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>, mut st: ResMut<RelaySt>, mut fields: Query<&mut TextField>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
-    let value = |fields: &Query<&mut TextField>, id: &str| fields.iter().find(|f| f.id == id).map(|f| f.value.clone()).unwrap_or_default();
+/// the Online tab's buttons, and pastes (the Paste button or Ctrl+V anywhere on the tab) while it's open
+fn relay_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>, menu: Res<MenuSt>, mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
     for c in ev.read() {
         match c.0.as_str() {
-            RELAY_SIGN_UP => bba_web::open_tab(turn::SIGN_UP),
-            RELAY_DASHBOARD => bba_web::open_tab(turn::DASHBOARD),
-            id @ (PASTE_ID | PASTE_TOKEN) => {
-                // the clicked field takes the paste: empty it, focus it, then ask the page for the clipboard
-                let target = if id == PASTE_ID { RELAY_ID } else { RELAY_TOKEN };
-                for mut f in &mut fields {
-                    let mine = f.id == target;
-                    if mine { f.value.clear(); }
-                    if f.focused != mine { f.focused = mine; }
-                }
-                bba_web::paste();
-            }
-            RELAY_SAVE if st.checking.is_none() => match TurnKey::new(&value(&fields, RELAY_ID), &value(&fields, RELAY_TOKEN)) {
-                Err(e) => say(&mut msg, &e),
-                Ok(k) => { say(&mut msg, "checking with Cloudflare..."); let t = turn::check(k.clone()); st.checking = Some((k, t)); }
-            },
-            RELAY_FORGET => {
-                turn::forget(); st.saved = false;
-                for mut f in &mut fields { if f.id == RELAY_ID || f.id == RELAY_TOKEN { f.value.clear(); } }
-                say(&mut msg, "removed. rooms you host go direct again.");
+            RELAY_OPEN => bba_web::open_tab(turn::DASHBOARD),
+            RELAY_PASTE => bba_web::paste(),
+            RELAY_FORGET => { turn::forget(); st.saved = false; st.codes.clear(); say(&mut msg, ""); }
+            _ => {}
+        }
+    }
+    let open = matches!(menu.page, Page::Settings { .. }) && menu.tab == Tab::Online;
+    for c in cmds.read() {
+        match c {
+            UiTest::PasteDenied if open => say(&mut msg, "Press <kbd>Ctrl</kbd>+<kbd>V</kbd> instead."),
+            UiTest::Paste(text) if open && !st.saved && st.checking.is_none() => {
+                let found = turn::codes(text);
+                if found.is_empty() { say(&mut msg, "That isn't one of the codes. Copy a code from Cloudflare's page."); continue; }
+                for f in found { st.codes.retain(|x| *x != f); st.codes.push(f); }
+                // two codes in one paste come first-to-last; pasted one at a time, the last two count
+                let extra = st.codes.len().saturating_sub(2); st.codes.drain(..extra);
+                if let [a, b] = st.codes.as_slice() { let t = turn::check(a.clone(), b.clone()); st.checking = Some(t); say(&mut msg, "Checking..."); }
+                else { say(&mut msg, "Got one code. Now paste the other."); }
             }
             _ => {}
         }
     }
-    for c in cmds.read() {
-        if *c == UiTest::PasteDenied { say(&mut msg, "the browser didn't allow pasting that way: click the box and press <kbd>Ctrl</kbd>+<kbd>V</kbd>."); }
-    }
 }
 
-/// Cloudflare answered the check: save the key, or say what's wrong
+/// Cloudflare answered: the relay is on, or say what to do
 fn relay_check(mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
-    let Some((k, t)) = &st.checking else { return; };
-    let Some(r) = t.take() else { return; };
-    let k = k.clone();
+    let Some(r) = st.checking.as_ref().and_then(Task::take) else { return; };
     st.checking = None;
     match r {
-        Ok(()) => { turn::save(&k); st.saved = true; say(&mut msg, "<b>Done!</b> Rooms you host now use your relay: friends can join from any network."); }
-        Err(e) => say(&mut msg, &e),
+        Ok(k) => { turn::save(&k); st.saved = true; st.codes.clear(); say(&mut msg, ""); }
+        Err(e) => { if e.starts_with(turn::REJECTED) { st.codes.clear(); } say(&mut msg, &e); }
     }
 }
 
-fn relay_show(mut st: ResMut<RelaySt>, mut started: Local<bool>, mut status: Query<&mut Rich, (With<RelayStatus>, Without<RelayMsg>)>, mut forget: Query<&mut Node, With<RelayForget>>) {
+fn relay_show(mut st: ResMut<RelaySt>, mut started: Local<bool>, mut status: Query<&mut Rich, (With<RelayStatus>, Without<RelayMsg>)>,
+    mut forget: Query<&mut Node, (With<RelayForget>, Without<RelaySetup>)>, mut setup: Query<&mut Node, With<RelaySetup>>) {
     if !*started { *started = true; st.saved = turn::saved().is_some(); }
     if !st.is_changed() { return; }
-    let s = if st.saved { "Relay: <b>ready</b> <small>rooms you host use it</small>" } else { "Relay: <b>not set up</b> <small>friends on the same network can still join</small>" };
+    let s = if st.saved { "Relay <b>on</b>: friends can join you from any network." } else { "Relay <b>off</b>" };
     if let Ok(mut r) = status.single_mut() { r.set_if_neq(Rich(s.into())); }
-    if let Ok(mut n) = forget.single_mut() { n.display = if st.saved { Display::Flex } else { Display::None }; }
+    let d = |on: bool| if on { Display::Flex } else { Display::None };
+    if let Ok(mut n) = forget.single_mut() { n.display = d(st.saved); }
+    if let Ok(mut n) = setup.single_mut() { n.display = d(!st.saved); }
 }
 
 /// each binding button shows its key, or "press a key..." while it waits
