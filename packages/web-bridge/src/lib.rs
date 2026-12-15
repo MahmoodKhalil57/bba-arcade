@@ -40,6 +40,8 @@ extern "C" {
     fn js_capture(on: bool);
     #[wasm_bindgen(js_namespace = BBA, js_name = backend)]
     fn js_backend() -> String;
+    #[wasm_bindgen(js_namespace = BBA, js_name = paste)]
+    fn js_paste();
 }
 
 // ---------------------------------------------------------------- messages and resources
@@ -221,6 +223,18 @@ pub fn open_url(url: &str) {
     { if let Some(w) = web_sys::window() { let _ = w.location().assign(url); } }
     #[cfg(not(target_arch = "wasm32"))]
     { let _ = url; std::process::exit(0); }
+}
+/// open a page in a new tab, the game stays open (desktop: nothing)
+pub fn open_tab(url: &str) {
+    #[cfg(target_arch = "wasm32")]
+    { if let Some(w) = web_sys::window() { let _ = w.open_with_url_and_target(url, "_blank"); } }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = url;
+}
+/// ask the page for the clipboard's text (the browser may ask the player first); it arrives as a `paste` command
+pub fn paste() {
+    #[cfg(target_arch = "wasm32")]
+    js_paste();
 }
 /// the arcade's homepage: relative inside the arcade, its full address on a game's own site (the host page sets it)
 pub fn home_url() -> String {

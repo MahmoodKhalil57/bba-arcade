@@ -623,6 +623,7 @@ name = "bba-net"
 version = "0.1.0"
 dependencies = [
  "bba-core",
+ "bba-web",
  "bevy",
  "futures",
  "js-sys",
@@ -652,6 +653,7 @@ version = "0.1.0"
 dependencies = [
  "bba-core",
  "bba-input",
+ "bba-net",
  "bba-web",
  "bevy",
  "serde_json",

@@ -4,6 +4,7 @@
 //!
 //! - [`open`] connects with one reliable and one unreliable channel; [`poll`] returns peer events and incoming
 //!   packets; [`send`] / [`send_to_all`] serialize any `Serialize` message as JSON and return the bytes sent.
+//! - [`turn`]: a TURN relay on the host's own Cloudflare account (pasted once in the settings), for strict networks.
 //! - [`rooms`]: room codes (host a free room, join by code) for the game's co-op menu, on the relay or the server.
 //! - [`JoinArg`]: the argument of the game's `host` / `join` commands (signaling URL, ICE server, player name).
 //! - [`Role`]: solo, host (runs the world) or guest; [`clean_name`] makes a display name safe for HTML.
@@ -11,6 +12,7 @@
 //!
 //! The desktop build compiles the same API as no-ops, so game code needs no `cfg`s.
 pub mod rooms;
+pub mod turn;
 #[cfg(target_arch = "wasm32")]
 pub mod relay;
 

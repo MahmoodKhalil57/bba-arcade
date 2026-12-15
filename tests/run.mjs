@@ -1,10 +1,10 @@
-// Run browser tests one after another and sum them up: node tests/run.mjs [play dam progress pause coop] [--gl] [--dist=dir]
+// Run browser tests one after another and sum them up: node tests/run.mjs [play dam progress pause relay coop] [--gl] [--dist=dir]
 // With no names it runs all five against the local build (dist/). Flags are passed on to every test (see lib.mjs).
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
-const ALL = ['play', 'dam', 'progress', 'pause', 'coop'];
+const ALL = ['play', 'dam', 'progress', 'pause', 'relay', 'coop'];
 const names = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const flags = process.argv.slice(2).filter(a => a.startsWith('--'));
 const results = [];

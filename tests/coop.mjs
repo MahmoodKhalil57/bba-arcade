@@ -1,42 +1,45 @@
 // co-op: two browsers, one hosts a room and one joins it. Checks the handshake, names, that both see the same
 // world, guest movement and grabs going through the host, coins / dam / raids / travel staying in sync, and leaving.
-// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787] [--net=lan|nat|strict]
+// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787] [--net=lan|nat|strict] [--turn=<id>:<token>]
 // The handshake goes over the public MQTT relay unless --signal points at a signal worker
 // (`npm run dev` in packages/signal-worker serves one on 127.0.0.1:8787).
 // --net plays the two browsers as if they were on different networks, all on this machine:
 //   lan    (default) same network: peers may use each other's local addresses
 //   nat    different home networks: local addresses are dropped, only the public (STUN) ones are tried
 //          (this machine's router has to loop them back, which most do)
-//   strict a phone network / strict NAT: no direct path at all, only a TURN relay can connect them
+//   strict no direct path at all: the guest is on a phone network, the host may only use its own relay
+// --turn gives the host a relay key from your own Cloudflare account (Settings > Online) before it hosts: with it,
+// nat and strict connect; without it they can't on this machine.
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve, launch, drive, checks, gameUrl, log, W, opt } from './lib.mjs';
-const NET = opt('net', 'lan');
+const NET = opt('net', 'lan'), TURN = opt('turn', '');
 if (!['lan', 'nat', 'strict'].includes(NET)) { console.error(`--net=${NET}: one of lan, nat, strict`); process.exit(2); }
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out', 'coop'); fs.mkdirSync(out, { recursive: true });
 const srv = await serve();
 // both pages stay active side by side, and WebRTC may use local addresses
 const browser = await launch(['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns']);
 const chk = checks(), ok = chk.ok;
-async function mk(tag) {
+async function mk(tag, net) {
   const page = await (await browser.newContext({ viewport: { width: 960, height: 540 } })).newPage();
   const d = drive(page, out, `[${tag}] `);
-  await page.addInitScript(simulateNetwork, NET);
+  await page.addInitScript(simulateNetwork, net);
   await page.goto(gameUrl(srv.base), { waitUntil: 'commit' });
   /** wait until a UI text matches */
   const uiHas = async (re, ms = 3000) => { const t0 = Date.now(); for (;;) { const t = (await d.ui()).texts.find(x => re.test(x)); if (t) return t; if (Date.now() - t0 > ms) return ''; await W(250); } };
   return { ...d, uiHas, net: () => d.get('netstate'), st3: () => d.get('state3') };
 }
 /** runs in the page: wraps RTCPeerConnection to play `net` (see the top) and records what ICE did in `BBANET` */
-function simulateNetwork(net) {
+function simulateNetwork([net, host]) {
   const P = window.RTCPeerConnection; if (!P) return;
-  const log = /** @type {any} */ (window).BBANET = { local: [], remote: [], dropped: 0, states: [] };
+  const log = /** @type {any} */ (window).BBANET = { local: [], remote: [], dropped: 0, states: [], ice: [] };
   const type = c => (/ typ (\w+)/.exec(c || '') || [])[1] || '?';
-  const keep = c => net !== 'nat' || type(c) !== 'host';
+  const keep = c => net === 'lan' || type(c) !== 'host';
   window.RTCPeerConnection = class extends P {
     constructor(cfg = {}) {
-      super(net === 'strict' ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
+      super(net === 'strict' && host ? { ...cfg, iceTransportPolicy: 'relay' } : cfg);
+      log.ice = (cfg.iceServers || []).flatMap(s => [].concat(s.urls)).map(u => u.split(':')[0]);
       this.addEventListener('icecandidate', e => { if (e.candidate) log.local.push(type(e.candidate.candidate)); });
       this.addEventListener('iceconnectionstatechange', () => log.states.push(this.iceConnectionState));
     }
@@ -49,7 +52,7 @@ function simulateNetwork(net) {
       if (d && d.sdp) {
         const lines = d.sdp.split('\r\n'), cands = lines.filter(l => l.startsWith('a=candidate'));
         log.remote.push(...cands.map(type)); log.dropped += cands.filter(l => !keep(l)).length;
-        if (net === 'nat') d = { type: d.type, sdp: lines.filter(l => !l.startsWith('a=candidate') || keep(l)).join('\r\n') };
+        if (net !== 'lan') d = { type: d.type, sdp: lines.filter(l => !l.startsWith('a=candidate') || keep(l)).join('\r\n') };
       }
       return super.setRemoteDescription(d);
     }
@@ -62,12 +65,18 @@ async function done() {
   log(chk.fails ? `${chk.fails} FAILED` : 'ALL PASS');
   await browser.close(); srv.close(); process.exit(chk.fails ? 1 : 0);
 }
-const A = await mk('host'), B = await mk('guest');
+const A = await mk('host', [NET, true]), B = await mk('guest', [NET, false]);
 for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest', B]])) {
   ok(await X.until(() => window.BBATEST && BBATEST.EV.ready, 120000), `${n}: wasm loaded, co-op buttons ready`);
   await X.until(() => BBATEST.H && BBATEST.H.locName, 90000);
 }
-// ---------------- 1. host opens a room
+// ---------------- 1. host opens a room (with their relay, if given)
+if (TURN) {
+  const [id, token] = TURN.split(':');
+  await A.cmd('type', `pm_relay_id ${id}`); await A.cmd('type', `pm_relay_token ${token}`); await A.cmd('press', 'pm_relay_save');
+  ok(await A.until(() => { BBATEST.cmd('ui'); return (BBATEST.EV.ui?.texts || []).some(t => /^Done!/.test(t)); }, 15000), 'host: Cloudflare accepts the relay key',
+    (await A.ui()).texts.find(t => /Cloudflare|paste/.test(t)) || '');
+}
 await A.cmd('type', 'name Hosty'); await A.cmd('press', 'host');
 const roomT = await A.uiHas(/^room [A-Z0-9]{5}/, 10000);
 ok(!!roomT, 'host: a room code shows in the HUD', roomT);

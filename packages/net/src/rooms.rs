@@ -6,6 +6,8 @@
 //!   `?signal=<url>` on the page URL or `window.BBA_SIGNAL` (the `"signal"` in the arcade's `arcade.json`).
 //!   It adds TURN for strict networks, and is where public room lists would live. `?signal=relay` forces the relay.
 //!
+//! A host with their own relay key ([`crate::turn`]) uses it for their rooms either way; guests need none.
+//!
 //! [`host`] and [`join`] run in the background and return a [`Task`]: poll it from a system.
 //!
 //! ```ignore
@@ -19,17 +21,18 @@ use std::sync::{Arc, Mutex};
 pub struct Task<T>(Arc<Mutex<Option<T>>>);
 impl<T> Clone for Task<T> { fn clone(&self) -> Self { Task(self.0.clone()) } }
 impl<T> Task<T> {
-    fn new() -> Self { Task(Arc::new(Mutex::new(None))) }
+    pub(crate) fn new() -> Self { Task(Arc::new(Mutex::new(None))) }
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    fn done(v: T) -> Self { let t = Self::new(); t.set(v); t }
-    fn set(&self, v: T) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(v); }
+    pub(crate) fn done(v: T) -> Self { let t = Self::new(); t.set(v); t }
+    pub(crate) fn set(&self, v: T) { *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(v); }
     /// the result, once (None while still running)
     pub fn take(&self) -> Option<T> { self.0.lock().unwrap_or_else(|e| e.into_inner()).take() }
 }
 
-/// a room to connect to: its code, and the argument for the game's `host` / `join` command ([`crate::JoinArg`] JSON)
+/// a room to connect to: its code, the argument for the game's `host` / `join` command ([`crate::JoinArg`] JSON), and
+/// the host's own relay: None = not set up, Some(Ok) = in use, Some(Err(why)) = set up but Cloudflare said no
 #[derive(Clone, Debug)]
-pub struct Room { pub code: String, pub arg: String }
+pub struct Room { pub code: String, pub arg: String, pub relay: Option<Result<(), String>> }
 
 const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// a random 5-character code without look-alike characters
@@ -70,8 +73,18 @@ mod web {
 
     /// public STUN servers (the relay has no TURN)
     fn stun() -> serde_json::Value { serde_json::json!({ "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }) }
-    fn relay_room(code: String, host: bool, name: &str) -> Room {
-        Room { arg: serde_json::json!({ "url": crate::relay::url(&code, host), "ice": stun(), "name": name }).to_string(), code }
+    /// the host's own relay ([`crate::turn`]), if they set one up and Cloudflare answers
+    async fn own_relay() -> Option<Result<serde_json::Value, String>> {
+        let k = crate::turn::saved()?;
+        Some(crate::turn::ice(&k).await)
+    }
+    /// (the `ice` to use, what [`Room::relay`] says)
+    fn split(own: Option<Result<serde_json::Value, String>>) -> (Option<serde_json::Value>, Option<Result<(), String>>) {
+        match own { None => (None, None), Some(Ok(i)) => (Some(i), Some(Ok(()))), Some(Err(e)) => (None, Some(Err(e))) }
+    }
+    fn relay_room(code: String, host: bool, name: &str, own: Option<Result<serde_json::Value, String>>) -> Room {
+        let (ice, relay) = split(own);
+        Room { arg: serde_json::json!({ "url": crate::relay::url(&code, host), "ice": ice.unwrap_or_else(stun), "name": name }).to_string(), code, relay }
     }
 
     /// GET a JSON document (None on any failure or non-2xx)
@@ -96,17 +109,19 @@ mod web {
         }
     }
 
-    async fn arg(base: &str, code: &str, role: &str, name: &str) -> String {
+    async fn arg(base: &str, code: &str, role: &str, name: &str, own: Option<serde_json::Value>) -> String {
         let ws = base.replacen("http", "ws", 1);
-        serde_json::json!({ "url": format!("{ws}/api/room/{code}?role={role}"), "ice": ice(base).await, "name": name }).to_string()
+        let ice = match own { Some(i) => i, None => ice(base).await };
+        serde_json::json!({ "url": format!("{ws}/api/room/{code}?role={role}"), "ice": ice, "name": name }).to_string()
     }
 
     pub async fn host(name: String) -> Result<Room, String> {
+        let own = own_relay().await;
         let Some(base) = signal() else {
             for _ in 0..3 {
                 let code = super::new_code();
                 match crate::relay::host(&code).await {
-                    Ok(()) => return Ok(relay_room(code, true, &name)),
+                    Ok(()) => return Ok(relay_room(code, true, &name, own)),
                     Err(e) if e == "taken" => continue,
                     Err(e) => return Err(e),
                 }
@@ -117,7 +132,8 @@ mod web {
             let code = super::new_code();
             let st = status(&base, &code).await.ok_or("can't reach the co-op server right now.")?;
             if !st.get("host").and_then(|h| h.as_bool()).unwrap_or(false) {
-                return Ok(Room { arg: arg(&base, &code, "host", &name).await, code });
+                let (own, relay) = split(own);
+                return Ok(Room { arg: arg(&base, &code, "host", &name, own).await, code, relay });
             }
         }
         Err("no free room code, try again.".into())
@@ -126,12 +142,12 @@ mod web {
     pub async fn join(code: String, name: String) -> Result<Room, String> {
         let Some(base) = signal() else {
             return match crate::relay::join(&code).await? {
-                true => Ok(relay_room(code, false, &name)),
+                true => Ok(relay_room(code, false, &name, None)),
                 false => Err(format!("nobody is hosting {code}. check the code?")),
             };
         };
         let st = status(&base, &code).await.ok_or("can't reach the co-op server right now.")?;
         if !st.get("host").and_then(|h| h.as_bool()).unwrap_or(false) { return Err(format!("nobody is hosting {code}. check the code?")); }
-        Ok(Room { arg: arg(&base, &code, "guest", &name).await, code })
+        Ok(Room { arg: arg(&base, &code, "guest", &name, None).await, code, relay: None })
     }
 }

@@ -27,6 +27,7 @@ bba-lowpoly = { path = "packages/lowpoly" }
 bba-juice = { path = "packages/juice" }
 bba-web = { path = "packages/web-bridge" }
 bba-ui = { path = "packages/ui" }
+bba-net = { path = "packages/net" }
 bba-synth = { path = "packages/synth" }
 bba-input = { path = "packages/input" }
 
