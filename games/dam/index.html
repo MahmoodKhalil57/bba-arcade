@@ -62,6 +62,8 @@ window.BBA = {
     if (n === 'ready') { $('prep').hidden = true; store.set(WARM, '1'); }
   },
   view: (px, py, pz, yaw, pitch, fov, under) => { CAMV.p = [px, py, pz]; CAMV.yaw = yaw; CAMV.pitch = pitch; CAMV.fov = fov; CAMV.under = under; },
+  // a Paste button: the browser may ask the player first; the text arrives like Ctrl+V
+  paste: () => { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(t => cmd('paste', t), () => cmd('paste_denied')); else cmd('paste_denied'); },
 };
 // tests drive the game through this (no pointer lock needed)
 window.BBATEST = { cmd, EV, CAMV, get H() { return JSON.parse(hud); }, get mode() { return EV.mode || 'title'; }, get backend() { return backend; } };
@@ -69,6 +71,10 @@ window.BBATEST = { cmd, EV, CAMV, get H() { return JSON.parse(hud); }, get mode(
 document.addEventListener('pointerlockchange', () => cmd('lock', document.pointerLockElement === canvas ? 1 : 0));
 canvas.addEventListener('mousedown', () => { canvas.focus(); if (want) lock(); });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+// Ctrl+V while the game has focus: the text goes to the focused text field. The game's window layer cancels every
+// key it sees, which would cancel the paste too, so Ctrl+V never reaches it
+window.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.code === 'KeyV') e.stopPropagation(); }, true);
+document.addEventListener('paste', e => { const t = e.clipboardData && e.clipboardData.getData('text'); if (t) { e.preventDefault(); cmd('paste', t); } });
 
 async function pickBackend() {
   const rs = GAME.renderers || ['webgpu', 'webgl2'];
