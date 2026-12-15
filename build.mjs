@@ -179,6 +179,23 @@ export async function buildWasm(g, renderer, { profile = 'fast', dev = false, ch
 /** the renderers to build for a game, and the profile */
 const plan = (g, { only, release }) => ({ renderers: (g.renderers || ['webgpu', 'webgl2']).filter(r => !only || r === only), profile: release ? 'release' : 'fast' });
 
+/** tiny zero-account Host Helper binary (`packages/host-helper`), served from `dist/host/` */
+export async function buildHostHelper() {
+  const pkg = path.join(ROOT, 'packages', 'host-helper', 'Cargo.toml');
+  if (!fs.existsSync(pkg)) return true;
+  const t0 = Date.now();
+  const ok = await run('cargo', ['build', '--release', '-p', 'bba-host', '--quiet']);
+  if (!ok) return false;
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const src = path.join(ROOT, 'target', 'release', `bba-host${ext}`);
+  const name = process.platform === 'win32' ? 'bba-host-windows.exe' : process.platform === 'darwin' ? 'bba-host-macos' : 'bba-host-linux';
+  const dir = path.join(DIST, 'host');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(src, path.join(dir, name));
+  console.log(`  host/${name}: ${(fs.statSync(src).size / 1024).toFixed(0)} KB (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  return true;
+}
+
 /** the arcade: homepage, every game's page and wasm, into dist/ */
 export async function build({ filter = [], only = null, release = false, dev = false, staticOnly = false, checks = true } = {}) {
   const t0 = Date.now();
@@ -187,7 +204,7 @@ export async function build({ filter = [], only = null, release = false, dev = f
   if (!filter.length && !only && !staticOnly) clearDist(DIST);
   buildStatic(list);
   if (staticOnly) return true;
-  let ok = true;
+  let ok = await buildHostHelper();
   for (const g of list) {
     const { renderers, profile } = plan(g, { only, release });
     console.log(`${g.title || g.slug}: ${renderers.join(' + ')} (${profile}${dev ? ', dev' : ''}${checks ? '' : ', no checks'})`);

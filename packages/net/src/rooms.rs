@@ -1,20 +1,14 @@
-//! Room codes: what a "Host co-op" / "Join" menu needs. Game traffic flows between the players; only the handshake
-//! needs a go-between, and there are two:
+//! Room codes: what a "Host co-op" / "Join" menu needs.
 //!
-//! - **the public relay** (default, no server of ours): [`crate::relay`] over free public MQTT brokers.
-//! - **the arcade's signal server** (`packages/signal-worker` on Cloudflare): used when a URL is set with
-//!   `?signal=<url>` on the page URL or `window.BBA_SIGNAL` (the `"signal"` in the arcade's `arcade.json`).
-//!   It adds TURN for strict networks, and is where public room lists would live. `?signal=relay` forces the relay.
-//!
-//! A host with their own relay key ([`crate::turn`]) uses it for their rooms either way; guests need none.
+//! Three ways players connect (chosen automatically, transparent to games):
+//! - **Local Host Helper** ([`crate::helper`]): if the host is running the tiny `bba-host` helper, rooms run over
+//!   a free Quick Tunnel (`wss://`, port 443). Guests still just type the 5-letter room code (discovered via MQTT)
+//!   and connect from any network (mobile data, hotspots, strict routers) with zero downloads or accounts.
+//! - **Public WebRTC relay** (default without Host Helper, no server of ours): [`crate::relay`] swaps the WebRTC
+//!   handshake over free public MQTT brokers; game traffic flows browser to browser.
+//! - **Signal worker** (`packages/signal-worker`): used when a URL is set via `?signal=<url>` or `arcade.json`.
 //!
 //! [`host`] and [`join`] run in the background and return a [`Task`]: poll it from a system.
-//!
-//! ```ignore
-//! let t = bba_net::rooms::host("Bucky".into());
-//! // later, every frame until it's done:
-//! if let Some(r) = t.take() { match r { Ok(room) => command("host", &room.arg), Err(msg) => show(msg) } }
-//! ```
 use std::sync::{Arc, Mutex};
 
 /// a background job's result, once it's there
@@ -30,9 +24,9 @@ impl<T> Task<T> {
 }
 
 /// a room to connect to: its code, the argument for the game's `host` / `join` command ([`crate::JoinArg`] JSON), and
-/// the host's own relay: None = not set up, Some(Ok) = in use, Some(Err(why)) = set up but Cloudflare said no
+/// the Host Helper state: None = not configured, Some(Ok) = hosting through Host Helper, Some(Err(why)) = saved but offline
 #[derive(Clone, Debug)]
-pub struct Room { pub code: String, pub arg: String, pub relay: Option<Result<(), String>> }
+pub struct Room { pub code: String, pub arg: String, pub helper: Option<Result<(), String>> }
 
 const CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// a random 5-character code without look-alike characters
@@ -59,32 +53,41 @@ pub fn join(code: String, name: String) -> Task<Result<Room, String>> {
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::Room;
+    use crate::helper::{self, HelperConfig};
+    use crate::relay::JoinFound;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
-    /// the signal server's base URL, or None for the public relay
+    /// query parameter from the page URL, URI-decoded
+    fn query(name: &str) -> Option<String> {
+        let w = web_sys::window()?;
+        let s = w.location().search().ok()?;
+        let prefix = format!("{name}=");
+        s.trim_start_matches('?').split('&').find_map(|kv| {
+            let v = kv.strip_prefix(&prefix)?;
+            let dec = js_sys::decode_uri_component(v).ok().and_then(|x| x.as_string()).unwrap_or_else(|| v.to_string());
+            (!dec.is_empty()).then_some(dec)
+        })
+    }
+
+    /// the signal server's base URL, or None for the public relay / Host Helper
     fn signal() -> Option<String> {
         let w = web_sys::window()?;
-        let from_url = w.location().search().ok().and_then(|s| s.trim_start_matches('?').split('&').find_map(|kv| kv.strip_prefix("signal=").map(|v| js_sys::decode_uri_component(v).ok().and_then(|x| x.as_string()).unwrap_or_default())));
+        let from_url = query("signal");
         let from_cfg = js_sys::Reflect::get(&w, &"BBA_SIGNAL".into()).ok().and_then(|v| v.as_string());
         let s = [from_url, from_cfg].into_iter().flatten().find(|s| !s.is_empty())?;
         if s == "relay" { None } else { Some(s.trim_end_matches('/').to_string()) }
     }
 
-    /// public STUN servers (the relay has no TURN)
+    /// public STUN servers (used when hosting browser-to-browser without Host Helper)
     fn stun() -> serde_json::Value { serde_json::json!({ "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }) }
-    /// the host's own relay ([`crate::turn`]), if they set one up and Cloudflare answers
-    async fn own_relay() -> Option<Result<serde_json::Value, String>> {
-        let k = crate::turn::saved()?;
-        Some(crate::turn::ice(&k).await)
+
+    fn relay_room(code: String, host: bool, name: &str, helper: Option<Result<(), String>>) -> Room {
+        Room { arg: serde_json::json!({ "url": crate::relay::url(&code, host), "ice": stun(), "name": name }).to_string(), code, helper }
     }
-    /// (the `ice` to use, what [`Room::relay`] says)
-    fn split(own: Option<Result<serde_json::Value, String>>) -> (Option<serde_json::Value>, Option<Result<(), String>>) {
-        match own { None => (None, None), Some(Ok(i)) => (Some(i), Some(Ok(()))), Some(Err(e)) => (None, Some(Err(e))) }
-    }
-    fn relay_room(code: String, host: bool, name: &str, own: Option<Result<serde_json::Value, String>>) -> Room {
-        let (ice, relay) = split(own);
-        Room { arg: serde_json::json!({ "url": crate::relay::url(&code, host), "ice": ice.unwrap_or_else(stun), "name": name }).to_string(), code, relay }
+
+    fn tunnel_room(code: String, ws: String, name: &str, helper: Option<Result<(), String>>) -> Room {
+        Room { arg: serde_json::json!({ "url": format!("tunnel:{ws}"), "name": name }).to_string(), code, helper }
     }
 
     /// GET a JSON document (None on any failure or non-2xx)
@@ -98,7 +101,6 @@ mod web {
 
     async fn status(base: &str, code: &str) -> Option<serde_json::Value> { get(&format!("{base}/api/room/{code}/status")).await }
 
-    /// a STUN/TURN server (TURN when the server has credentials), as the JoinArg's `ice`
     async fn ice(base: &str) -> serde_json::Value {
         let Some(j) = get(&format!("{base}/api/ice")).await else { return serde_json::Value::Null; };
         let list = j.get("iceServers").and_then(|l| l.as_array()).cloned().unwrap_or_default();
@@ -109,19 +111,40 @@ mod web {
         }
     }
 
-    async fn arg(base: &str, code: &str, role: &str, name: &str, own: Option<serde_json::Value>) -> String {
+    async fn arg(base: &str, code: &str, role: &str, name: &str) -> String {
         let ws = base.replacen("http", "ws", 1);
-        let ice = match own { Some(i) => i, None => ice(base).await };
+        let ice = ice(base).await;
         serde_json::json!({ "url": format!("{ws}/api/room/{code}?role={role}"), "ice": ice, "name": name }).to_string()
     }
 
+    async fn host_via_helper(h: &HelperConfig, name: &str) -> Result<Room, String> {
+        for _ in 0..3 {
+            let code = super::new_code();
+            match crate::relay::host_tunnel(&code, &h.url).await {
+                Ok(()) => {
+                    let ws = helper::ws_url(&h.url, &format!("/room/{code}?role=host&k={}", h.key));
+                    return Ok(tunnel_room(code, ws, name, Some(Ok(()))));
+                }
+                Err(e) if e == "taken" => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        Err("no free room code, try again.".into())
+    }
+
     pub async fn host(name: String) -> Result<Room, String> {
-        let own = own_relay().await;
         let Some(base) = signal() else {
+            let mut helper_note = None;
+            if let Some(h) = helper::saved() {
+                if helper::alive(&h.url, 2500).await {
+                    return host_via_helper(&h, &name).await;
+                }
+                helper_note = Some(Err("Host Helper isn't running".into()));
+            }
             for _ in 0..3 {
                 let code = super::new_code();
                 match crate::relay::host(&code).await {
-                    Ok(()) => return Ok(relay_room(code, true, &name, own)),
+                    Ok(()) => return Ok(relay_room(code, true, &name, helper_note)),
                     Err(e) if e == "taken" => continue,
                     Err(e) => return Err(e),
                 }
@@ -132,22 +155,37 @@ mod web {
             let code = super::new_code();
             let st = status(&base, &code).await.ok_or("can't reach the co-op server right now.")?;
             if !st.get("host").and_then(|h| h.as_bool()).unwrap_or(false) {
-                let (own, relay) = split(own);
-                return Ok(Room { arg: arg(&base, &code, "host", &name, own).await, code, relay });
+                return Ok(Room { arg: arg(&base, &code, "host", &name).await, code, helper: None });
             }
         }
         Err("no free room code, try again.".into())
     }
 
     pub async fn join(code: String, name: String) -> Result<Room, String> {
+        let code = code.to_uppercase();
+        // Direct tunnel URL override (?tunnel=abc.trycloudflare.com): skips MQTT discovery
+        if let Some(raw) = query("tunnel") && let Some(tunnel_url) = helper::normalize_url(&raw) {
+            if !helper::room_live(&tunnel_url, &code, 4000).await {
+                return Err(format!("nobody is hosting {code}. check the code?"));
+            }
+            let ws = helper::ws_url(&tunnel_url, &format!("/room/{code}?role=guest"));
+            return Ok(tunnel_room(code, ws, &name, None));
+        }
         let Some(base) = signal() else {
             return match crate::relay::join(&code).await? {
-                true => Ok(relay_room(code, false, &name, None)),
-                false => Err(format!("nobody is hosting {code}. check the code?")),
+                JoinFound::Tunnel(tunnel_url) => {
+                    if !helper::room_live(&tunnel_url, &code, 4000).await {
+                        return Err(format!("nobody is hosting {code}. check the code?"));
+                    }
+                    let ws = helper::ws_url(&tunnel_url, &format!("/room/{code}?role=guest"));
+                    Ok(tunnel_room(code, ws, &name, None))
+                }
+                JoinFound::WebRtc => Ok(relay_room(code, false, &name, None)),
+                JoinFound::None => Err(format!("nobody is hosting {code}. check the code?")),
             };
         };
         let st = status(&base, &code).await.ok_or("can't reach the co-op server right now.")?;
         if !st.get("host").and_then(|h| h.as_bool()).unwrap_or(false) { return Err(format!("nobody is hosting {code}. check the code?")); }
-        Ok(Room { arg: arg(&base, &code, "guest", &name, None).await, code, relay: None })
+        Ok(Room { arg: arg(&base, &code, "guest", &name).await, code, helper: None })
     }
 }

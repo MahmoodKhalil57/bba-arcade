@@ -41,10 +41,20 @@ a{color:inherit}
 <script src="{{UP}}lib/bba/signal.js"></script>
 <script type="module">
 const GAME = {{GAME_JSON}};
+window.BBA_GAME = GAME.crate;
 const QS = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
 const canvas = $('bevy');
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} } };
+// Save ?host=<tunnel>&k=<secret> from the Host Helper into shared origin storage, then strip the secret from the URL bar
+if (QS.get('host') && QS.get('k')) {
+  const raw = QS.get('host').trim().replace(/\/+$/, '');
+  const url = /^https?:\/\//.test(raw) ? raw : (/^(127\.0\.0\.1|localhost)(:|\/|$)/.test(raw) ? `http://${raw}` : `https://${raw}`);
+  store.set('bba_host_helper', JSON.stringify({ url, key: QS.get('k') }));
+  QS.delete('host'); QS.delete('k');
+  const next = location.pathname + (QS.toString() ? '?' + QS.toString() : '') + location.hash;
+  try { history.replaceState(null, '', next); } catch (e) {}
+}
 const WARM = `bba_${GAME.crate}_gl_warm`;
 let wasm = null, backend = 'webgl2', want = false, hud = '{}';
 const EV = {}, CAMV = { p: [0, 0, 0], yaw: 0, pitch: 0, fov: 65, under: 0 };

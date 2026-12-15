@@ -71,6 +71,40 @@ h1 {
 }
 .strip span::before { content: "●"; color: var(--river); margin-right: 8px; }
 
+/* ---------- host helper strip ---------- */
+.helper {
+  margin: 24px auto 0; padding: 14px 18px; border-radius: 14px;
+  background: linear-gradient(180deg, #1d232b, #151a20); border: 1px solid #313946;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+}
+.helper.on { border-color: rgba(47,211,192,.65); box-shadow: 0 0 28px -12px rgba(47,211,192,.55); }
+.helper-copy { flex: 1 1 320px; min-width: 0; }
+.helper-title {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 4px;
+  font-family: var(--display); font-size: 15px; letter-spacing: .08em; color: var(--bulb);
+}
+.helper.on .helper-title { color: var(--river); }
+.helper-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.helper.on .helper-dot { background: var(--river); box-shadow: 0 0 10px var(--river); }
+.helper p { margin: 0; font-size: 13px; color: var(--muted); }
+.helper p b { color: var(--ink); }
+.helper-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.btn {
+  display: inline-flex; align-items: center; gap: 8px; cursor: pointer; text-decoration: none; border: 0;
+  font-family: var(--display); font-size: 13px; letter-spacing: .08em;
+  color: #2a1200; background: var(--bulb); padding: 10px 16px 8px; border-radius: 999px;
+  box-shadow: 0 4px 0 #a8650a; transition: transform .12s, box-shadow .12s;
+}
+.btn:hover { transform: translateY(1px); box-shadow: 0 3px 0 #a8650a; }
+.btn:active { transform: translateY(4px); box-shadow: 0 0 0 #a8650a; }
+.btn.ghost {
+  font-family: var(--mono); font-size: 12px; letter-spacing: .06em; color: var(--ink);
+  background: transparent; border: 1px solid #3c4654; box-shadow: none; padding: 8px 14px;
+}
+.btn.ghost:hover { border-color: var(--ink); transform: none; box-shadow: none; }
+.helper-meta { font-size: 11px; color: var(--muted); margin-top: 6px; }
+.helper-meta code { color: var(--ink); background: rgba(255,255,255,.06); padding: 2px 6px; border-radius: 4px; }
+
 /* ---------- cabinets ---------- */
 main { padding: 30px 0 80px; }
 .floor { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 30px; align-items: stretch; }
@@ -137,7 +171,8 @@ footer { border-top: 1px dashed #2c333c; padding: 26px 0 40px; color: var(--mute
 </header>
 
 <main class="wrap">
-  <div class="floor" id="floor"></div>
+  <section class="helper" id="host-helper" aria-live="polite"></section>
+  <div class="floor" id="floor" style="margin-top:26px"></div>
 </main>
 
 <footer class="wrap">
@@ -234,6 +269,77 @@ GAMES.forEach((g, i) => {
   }
   floor.appendChild(el);
 });
+
+// Host Helper: capture ?host=<tunnel>&k=<secret> opened by bba-host, check /status, and show download / live badge
+const HELPER_KEY = 'bba_host_helper';
+const helperEl = document.getElementById('host-helper');
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  del: k => { try { localStorage.removeItem(k); } catch {} },
+};
+(function captureHelper() {
+  const qs = new URLSearchParams(location.search);
+  const raw = qs.get('host'), key = qs.get('k');
+  if (!raw || !key) return;
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  const url = /^https?:\/\//.test(trimmed) ? trimmed : (/^(127\.0\.0\.1|localhost)(:|\/|$)/.test(trimmed) ? `http://${trimmed}` : `https://${trimmed}`);
+  store.set(HELPER_KEY, JSON.stringify({ url, key }));
+  qs.delete('host'); qs.delete('k');
+  const next = location.pathname + (qs.toString() ? '?' + qs.toString() : '') + location.hash;
+  try { history.replaceState(null, '', next); } catch {}
+})();
+
+async function checkHelperAlive(url) {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 3000);
+  try {
+    const r = await fetch(url.replace(/\/+$/, '') + '/status', { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) return false;
+    const j = await r.json();
+    return Boolean(j && j.ok);
+  } catch { return false; } finally { clearTimeout(to); }
+}
+
+function renderHelper(state) {
+  helperEl.className = 'helper' + (state.on ? ' on' : '');
+  if (state.on) {
+    helperEl.innerHTML = `<div class="helper-copy">
+        <div class="helper-title"><span class="helper-dot"></span>HOST HELPER CONNECTED</div>
+        <p>Pick any cabinet below and click <b>Host co-op</b>. Friends join from any network with your 5-letter room code - no downloads or accounts for them.</p>
+      </div>
+      <div class="helper-actions"><button class="btn ghost" type="button" id="helper-off">Disconnect</button></div>`;
+    document.getElementById('helper-off').addEventListener('click', () => { store.del(HELPER_KEY); renderHelper({ on: false }); });
+    return;
+  }
+  const ua = navigator.userAgent || '';
+  const win = /Windows/i.test(ua);
+  const note = state.offline ? '<b>Host Helper isn\'t running right now.</b> Double-click <b>bba-host</b> to reconnect, or ' : '';
+  const primary = win
+    ? `<a class="btn" href="host/bba-host-windows.exe" download>Download Host Helper (.exe)</a>`
+    : `<a class="btn" href="host/bba-host-windows.exe" download>Windows (.exe)</a>`;
+  const alt = win
+    ? `Tiny ~400 KB helper · No account needed · Works for every game · Double-click to start`
+    : `Windows binary above · macOS / Linux: run <code>cargo run --release -p bba-host</code> from the repo`;
+  helperEl.innerHTML = `<div class="helper-copy">
+      <div class="helper-title"><span class="helper-dot"></span>HOST HELPER (OPTIONAL)</div>
+      <p>${note}Friends can't join over mobile data, hotspots or strict Wi-Fi? Only the <b>host</b> runs this tiny helper once - guests still play straight in their browser.</p>
+      <div class="helper-meta">${alt}</div>
+    </div>
+    <div class="helper-actions">${primary}</div>`;
+}
+
+(async function initHelper() {
+  let saved = null;
+  try { saved = JSON.parse(store.get(HELPER_KEY) || 'null'); } catch {}
+  if (saved && saved.url && saved.key) {
+    renderHelper({ on: false });
+    if (await checkHelperAlive(saved.url)) { renderHelper({ on: true }); return; }
+    renderHelper({ on: false, offline: true });
+    return;
+  }
+  renderHelper({ on: false });
+})();
 
 // marquee bulbs around the sign
 const bulbs = document.getElementById('bulbs');

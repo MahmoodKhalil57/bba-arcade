@@ -6,6 +6,7 @@
 // Env:   CHROME=<path to chrome> (default: the installed Google Chrome).
 // Screenshots go to tests/out/<test>/.
 import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -80,6 +81,33 @@ export function drive(page, out, tag = '') {
 export const near = (s, k, P = s.player.p) => s.things.filter(t => t.key === k).sort((a, b) => Math.hypot(a.p[0] - P[0], a.p[2] - P[2]) - Math.hypot(b.p[0] - P[0], b.p[2] - P[2]))[0];
 /** yaw and pitch from a beaver standing at P to a point */
 export const aimAt = (P, x, y, z) => { const e = [P[0], P[1] + 1.12, P[2]], dx = x - e[0], dy = y - e[1], dz = z - e[2]; return [Math.atan2(dx, dz), -Math.atan2(dy, Math.hypot(dx, dz))]; };
+
+/** start the built `bba-host` helper for tests: `{ url, key, link, stop }` */
+export async function startHelper({ live = false } = {}) {
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const distName = process.platform === 'win32' ? 'bba-host-windows.exe' : process.platform === 'darwin' ? 'bba-host-macos' : 'bba-host-linux';
+  const candidates = [path.join(dist, 'host', distName), path.join(here, '..', 'target', 'release', `bba-host${ext}`)];
+  const bin = candidates.find(p => fs.existsSync(p));
+  if (!bin) throw new Error('bba-host binary not found: run `node build.mjs --only webgpu` or `cargo build --release -p bba-host` first');
+  const args = ['--no-open', '--quiet', ...(live ? [] : ['--local-only'])];
+  const proc = spawn(bin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  const ready = await new Promise((res, rej) => {
+    const to = setTimeout(() => rej(new Error(`bba-host timed out:\n${out}`)), live ? 60000 : 10000);
+    const onData = chunk => {
+      out += chunk.toString();
+      const m = out.match(/^READY (\S+) key=(\S+)/m);
+      if (m) { clearTimeout(to); res({ url: m[1], key: m[2] }); }
+    };
+    proc.stdout.on('data', onData);
+    proc.stderr.on('data', chunk => { out += chunk.toString(); });
+    proc.on('exit', code => { clearTimeout(to); rej(new Error(`bba-host exited (${code}):\n${out}`)); });
+  });
+  const hostPart = ready.url.replace(/^https:\/\//, '');
+  const link = base => `${base}${base.includes('?') ? '&' : '?'}host=${encodeURIComponent(hostPart)}&k=${encodeURIComponent(ready.key)}`;
+  const stop = () => { try { proc.kill(); } catch {} };
+  return { ...ready, link, stop };
+}
 
 /** one page on the local build: everything a single-player test needs, and `finish()` to report and exit */
 export async function setup(name) {

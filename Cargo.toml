@@ -141,3 +141,8 @@ opt-level = 1
 codegen-units = 256
 incremental = true
 debug-assertions = true
+[profile.fast.package.bba-host]
+opt-level = 1
+codegen-units = 256
+incremental = true
+debug-assertions = true

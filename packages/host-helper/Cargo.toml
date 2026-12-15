@@ -1,0 +1,12 @@
+[package]
+name = "bba-host"
+description = "Tiny zero-account local host helper for BBA Arcade: runs a local room WebSocket hub and opens a free public HTTPS/WSS Quick Tunnel so friends can join from any network"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -7,7 +7,7 @@
 //! - **Settings** edit [`bba_web::Settings`] and the bba-input [`Keymap`]:
 //!   Display (fullscreen, field of view, shadows, bloom, FPS readout, camera motion), Audio (volume, sound on/off),
 //!   Controls (mouse sensitivity, invert Y, and every control, two bindings each: click one, press the new key),
-//!   Online (the player's own co-op relay, [`bba_net::turn`]: open Cloudflare, paste the codes, done).
+//!   Online (the local Host Helper, [`bba_net::helper`]: tiny no-account helper for strict networks).
 //! - A button with id [`OPEN_SETTINGS`] anywhere opens the settings directly (put one on your title screen);
 //!   [`OPEN_ONLINE`] opens them on the Online tab (for a "friends can't join?" link).
 //! - Opening it over play moves [`Screen`] to `Paused`: a single-player world stops ([`Time<Virtual>`] pauses), and
@@ -15,8 +15,8 @@
 //! - Tests: `pause 1` / `pause 0`, then `press pm_…` / `slide pm_set_volume 0.5`.
 use crate::widgets::{Btn, BtnLook, Clicked, Modal, Scroll, Slid, Slider, UiTest};
 use crate::{Face, Rich, Theme};
+use bba_net::helper::{self, HelperConfig};
 use bba_net::rooms::Task;
-use bba_net::turn::{self, TurnKey};
 use bba_input::{Keymap, Rebinding, SLOTS, input_name};
 use bba_web::{Level, Screen, Settings, Shell, Switch};
 use bevy::prelude::*;
@@ -33,7 +33,7 @@ pub struct Quit;
 
 /// a button with this id opens the settings, wherever it is
 pub const OPEN_SETTINGS: &str = "pm_settings";
-/// a button with this id opens the settings on the Online tab (the co-op relay setup)
+/// a button with this id opens the settings on the Online tab (Host Helper setup)
 pub const OPEN_ONLINE: &str = "pm_online";
 const RESUME: &str = "pm_resume";
 const QUIT: &str = "pm_quit";
@@ -41,11 +41,10 @@ const BACK: &str = "pm_back";
 const FULLSCREEN: &str = "pm_fullscreen";
 const SOUND: &str = "pm_sound";
 const RESET_KEYS: &str = "pm_reset_keys";
-const RELAY_OPEN: &str = "pm_relay_open";
-const RELAY_PASTE: &str = "pm_relay_paste";
-const RELAY_NEXT: &str = "pm_relay_next";
-const RELAY_BACK: &str = "pm_relay_back";
-const RELAY_FORGET: &str = "pm_relay_forget";
+const HELPER_DOWNLOAD: &str = "pm_helper_download";
+const HELPER_CHECK: &str = "pm_helper_check";
+const HELPER_PASTE: &str = "pm_helper_paste";
+const HELPER_FORGET: &str = "pm_helper_forget";
 fn switch_id(s: Switch) -> String { format!("pm_set_{}", s.name()) }
 fn level_id(l: Level) -> String { format!("pm_set_{}", l.name()) }
 fn key_id(control: &str, slot: usize) -> String { format!("pm_key_{control}_{slot}") }
@@ -59,9 +58,13 @@ const TABS: [(Tab, &str, &str); 4] = [(Tab::Display, "pm_tab_display", "Display"
 #[derive(Resource, Default)]
 struct MenuSt { page: Page, tab: Tab, opened_at: f32, was_locked: bool }
 
-/// the relay setup: the codes pasted so far, the check with Cloudflare, whether a key is saved
+/// Host Helper status in the Online tab: whether it's connected right now, any pending check
 #[derive(Resource, Default)]
-struct RelaySt { step: usize, codes: Vec<String>, checking: Option<Task<Result<TurnKey, String>>>, saved: bool }
+struct HelperSt {
+    connected: bool,
+    checking_link: Option<Task<Result<HelperConfig, String>>>,
+    checking_saved: Option<Task<Result<Option<HelperConfig>, String>>>,
+}
 
 #[derive(Component)]
 struct Root;
@@ -84,34 +87,25 @@ struct SliderVal(Level);
 struct KeyBtn(&'static str, usize);
 #[derive(Component)]
 struct ControlsList;
-/// "Relay: on / off"
+/// "Host Helper on / off"
 #[derive(Component)]
-struct RelayStatus;
-/// the two setup steps (hidden while a relay is on)
+struct HelperStatus;
+/// download / paste instructions (hidden while connected)
 #[derive(Component)]
-struct RelaySetup;
-/// one step of the setup walkthrough (an index into [`STEPS`])
-#[derive(Component)]
-struct RelayStep(usize);
-/// "Step 2 of 4"
-#[derive(Component)]
-struct StepCount;
-/// the walkthrough's Back / Next
-#[derive(Component)]
-struct StepNav(&'static str);
+struct HelperSetup;
 /// what the last check said
 #[derive(Component)]
-struct RelayMsg;
-/// "Turn off", shown only while a relay is on
+struct HelperMsg;
+/// "Turn off", shown while connected
 #[derive(Component)]
-struct RelayForget;
+struct HelperForget;
 
 pub struct MenuPlugin;
 impl Plugin for MenuPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<PauseMenu>().init_resource::<MenuSt>().init_resource::<RelaySt>().add_message::<Quit>()
+        app.init_resource::<PauseMenu>().init_resource::<MenuSt>().init_resource::<HelperSt>().add_message::<Quit>()
             .add_systems(Startup, build_menu)
-            .add_systems(Update, (open_close, clicks, relay_clicks, relay_check, slid, show, relay_show, sync).chain())
+            .add_systems(Update, (open_close, clicks, helper_clicks, helper_check, slid, show, helper_show, sync).chain())
             .add_systems(PostUpdate, (freeze, key_rows, controls_list));
     }
 }
@@ -182,47 +176,26 @@ fn build_menu(mut cmd: Commands, th: Res<Theme>, cfg: Res<PauseMenu>, set: Res<S
         });
 }
 
-/// the relay walkthrough, one screen at a time, naming what Cloudflare shows: (title, what to do, its button)
-const STEPS: [(&str, &str, &str, &str); 4] = [
-    ("Sign in to Cloudflare", "This opens Cloudflare in a new tab. Sign in, or sign up for free.", RELAY_OPEN, "Open Cloudflare"),
-    ("Turn on Realtime (first time only)",
-     "If Cloudflare shows <b>Activate Cloudflare Realtime</b>, finish it: free up to 1,000 GB a month (it may ask for a card).<br>Then press the button to go to the relay page.",
-     RELAY_OPEN, "Open the TURN page"),
-    ("Create a key",
-     "On the <b>TURN Server</b> page, click the blue <b>Create</b> button. Type any name (like <i>games</i>) and click <b>Create</b>.<br>\
-      On a different page (like <b>Serverless SFU</b>)? Open Cloudflare's menu (top left) and pick <b>TURN Server</b>.",
-     RELAY_NEXT, "Done, next"),
-    ("Copy the two codes",
-     "Cloudflare now shows <b>two long codes</b>. Copy the first one, come back here and press <b>Paste</b>. Then do the same with the second.",
-     RELAY_PASTE, "Paste"),
-];
-
-/// the Online tab: friends join from any network through a relay on the player's own free Cloudflare account
+/// the Online tab: download and run the tiny Host Helper (no account) so friends join from any network
 fn online(p: &mut ChildSpawnerCommands, th: &Theme) {
     let c = th.c;
     p.spawn(th.text("Play with friends on any network", Face::Bold, 17.0, c.gold));
-    p.spawn(th.rich("If a friend can't join your room, turn on a free relay. It takes about 2 minutes, once.", Face::Body, 13.0, c.sub));
+    p.spawn(th.rich("Direct co-op works on most home Wi-Fi. If a friend can't join (hotspot, mobile data, strict router), run the tiny Host Helper once - no account needed, works for every game.", Face::Body, 13.0, c.sub));
     p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, min_height: Val::Px(38.0), margin: UiRect::top(Val::Px(6.0)), ..default() }).with_children(|p| {
-        p.spawn((th.rich("", Face::Body, 15.0, c.text), RelayStatus));
-        p.spawn((th.button(RELAY_FORGET, "Turn off", BtnLook::Ghost), RelayForget));
+        p.spawn((th.rich("", Face::Body, 15.0, c.text), HelperStatus));
+        p.spawn((th.button(HELPER_FORGET, "Turn off", BtnLook::Ghost), HelperForget));
     });
     p.spawn((Node { width: Val::Percent(100.0), flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), padding: UiRect::all(Val::Px(14.0)), border: UiRect::all(Val::Px(1.0)),
-        border_radius: BorderRadius::all(Val::Px(12.0)), ..default() }, BorderColor::all(c.line), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)), RelaySetup))
+        border_radius: BorderRadius::all(Val::Px(12.0)), ..default() }, BorderColor::all(c.line), BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.18)), HelperSetup))
         .with_children(|p| {
-            p.spawn((th.text("", Face::Bold, 12.0, c.sub), StepCount));
-            for (i, (title, how, id, label)) in STEPS.into_iter().enumerate() {
-                p.spawn((Node { flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), align_items: AlignItems::FlexStart, display: Display::None, ..default() }, RelayStep(i)))
-                    .with_children(|p| {
-                        p.spawn(th.text(title, Face::Bold, 18.0, c.text));
-                        p.spawn(th.rich(how, Face::Body, 14.0, c.sub));
-                        p.spawn(th.button(id, label, BtnLook::Solid)).entry::<Node>().and_modify(|mut n| n.min_width = Val::Px(220.0));
-                    });
-            }
-            p.spawn((th.rich("", Face::Body, 13.0, c.text), RelayMsg));
-            p.spawn(Node { width: Val::Percent(100.0), justify_content: JustifyContent::SpaceBetween, ..default() }).with_children(|p| {
-                p.spawn((th.button(RELAY_BACK, "‹ Previous step", BtnLook::Ghost), StepNav(RELAY_BACK)));
-                p.spawn((th.button(RELAY_NEXT, "Skip ›", BtnLook::Ghost), StepNav(RELAY_NEXT)));
+            p.spawn(th.rich("<b>1.</b> Download the Host Helper from the BBA Arcade homepage.", Face::Body, 14.0, c.text));
+            p.spawn(th.rich("<b>2.</b> Double-click <b>bba-host</b> - it opens the arcade in your browser and turns hosting on automatically. Friends still just type your 5-letter room code.", Face::Body, 14.0, c.sub));
+            p.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(8.0), row_gap: Val::Px(8.0), margin: UiRect::top(Val::Px(4.0)), ..default() }).with_children(|p| {
+                p.spawn(th.button(HELPER_DOWNLOAD, "Download Host Helper", BtnLook::Solid));
+                p.spawn(th.button(HELPER_CHECK, "Check again", BtnLook::Ghost));
+                p.spawn(th.button(HELPER_PASTE, "Paste link", BtnLook::Ghost));
             });
+            p.spawn((th.rich("", Face::Body, 13.0, c.text), HelperMsg));
         });
 }
 
@@ -343,66 +316,99 @@ fn sync(set: Res<Settings>, st: Res<MenuSt>, mut toggles: Query<(&Toggle, &mut B
     }
 }
 
-fn say(q: &mut Query<&mut Rich, With<RelayMsg>>, s: &str) { if let Ok(mut r) = q.single_mut() { r.set_if_neq(Rich(s.into())); } }
+fn say(q: &mut Query<&mut Rich, With<HelperMsg>>, s: &str) { if let Ok(mut r) = q.single_mut() { r.set_if_neq(Rich(s.into())); } }
 
-/// the Online tab's buttons, and pastes (the Paste button or Ctrl+V anywhere on the tab) while it's open
-fn relay_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>, menu: Res<MenuSt>, mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
+/// the Online tab's buttons, automatic re-check on opening the tab, and Ctrl+V paste for a Host Helper link
+fn helper_clicks(mut ev: MessageReader<Clicked>, mut cmds: MessageReader<UiTest>, menu: Res<MenuSt>, mut st: ResMut<HelperSt>,
+    mut msg: Query<&mut Rich, With<HelperMsg>>, mut was_open: Local<bool>) {
+    let open = matches!(menu.page, Page::Settings { .. }) && menu.tab == Tab::Online;
+    if open && !*was_open && st.checking_saved.is_none() && st.checking_link.is_none() {
+        if helper::saved().is_some() {
+            st.checking_saved = Some(helper::check_saved());
+            say(&mut msg, "Checking Host Helper...");
+        } else {
+            st.connected = false;
+        }
+    }
+    *was_open = open;
+
     for c in ev.read() {
         match c.0.as_str() {
-            // the walkthrough moves on as the player does each step
-            RELAY_OPEN => { bba_web::open_tab(turn::DASHBOARD); st.step = (st.step + 1).min(STEPS.len() - 1); say(&mut msg, ""); }
-            RELAY_NEXT => { st.step = (st.step + 1).min(STEPS.len() - 1); say(&mut msg, ""); }
-            RELAY_BACK => { st.step = st.step.saturating_sub(1); say(&mut msg, ""); }
-            RELAY_PASTE => bba_web::paste(),
-            RELAY_FORGET => { turn::forget(); st.saved = false; st.codes.clear(); st.step = 0; say(&mut msg, ""); }
+            HELPER_DOWNLOAD => { bba_web::open_tab(&helper::download_url()); say(&mut msg, ""); }
+            HELPER_CHECK if st.checking_saved.is_none() && st.checking_link.is_none() => {
+                if helper::saved().is_some() {
+                    st.checking_saved = Some(helper::check_saved());
+                    say(&mut msg, "Checking Host Helper...");
+                } else {
+                    st.connected = false;
+                    say(&mut msg, "No Host Helper connected yet. Double-click bba-host or paste its link.");
+                }
+            }
+            HELPER_PASTE => bba_web::paste(),
+            HELPER_FORGET => {
+                helper::forget();
+                st.connected = false;
+                st.checking_link = None;
+                st.checking_saved = None;
+                say(&mut msg, "");
+            }
             _ => {}
         }
     }
-    let open = matches!(menu.page, Page::Settings { .. }) && menu.tab == Tab::Online;
+
     for c in cmds.read() {
         match c {
             UiTest::PasteDenied if open => say(&mut msg, "Press <kbd>Ctrl</kbd>+<kbd>V</kbd> instead."),
-            UiTest::Paste(text) if open && !st.saved && st.checking.is_none() => {
-                let found = turn::codes(text);
-                // a paste on any step: the player is at the codes
-                st.step = STEPS.len() - 1;
-                if found.is_empty() { say(&mut msg, "That isn't one of the codes. Copy a code from Cloudflare's page."); continue; }
-                for f in found { st.codes.retain(|x| *x != f); st.codes.push(f); }
-                // two codes in one paste come first-to-last; pasted one at a time, the last two count
-                let extra = st.codes.len().saturating_sub(2); st.codes.drain(..extra);
-                if let [a, b] = st.codes.as_slice() { let t = turn::check(a.clone(), b.clone()); st.checking = Some(t); say(&mut msg, "Checking..."); }
-                else { say(&mut msg, "<b>Got the first code.</b> Now copy the second one and press <b>Paste</b> again."); }
+            UiTest::Paste(text) if open && st.checking_link.is_none() => {
+                let Some(cfg) = helper::parse_link(text) else {
+                    say(&mut msg, "That isn't a Host Helper link. Copy the link from bba-host's window.");
+                    continue;
+                };
+                st.checking_link = Some(helper::check(cfg));
+                st.checking_saved = None;
+                say(&mut msg, "Checking Host Helper...");
             }
             _ => {}
         }
     }
 }
 
-/// Cloudflare answered: the relay is on, or say what to do
-fn relay_check(mut st: ResMut<RelaySt>, mut msg: Query<&mut Rich, With<RelayMsg>>) {
-    let Some(r) = st.checking.as_ref().and_then(Task::take) else { return; };
-    st.checking = None;
-    match r {
-        Ok(k) => { turn::save(&k); st.saved = true; st.codes.clear(); say(&mut msg, ""); }
-        Err(e) => { if e.starts_with(turn::REJECTED) { st.codes.clear(); } say(&mut msg, &e); }
+/// Host Helper status check finished
+fn helper_check(mut st: ResMut<HelperSt>, mut msg: Query<&mut Rich, With<HelperMsg>>) {
+    if let Some(r) = st.checking_link.as_ref().and_then(Task::take) {
+        st.checking_link = None;
+        match r {
+            Ok(cfg) => { helper::save(&cfg); st.connected = true; say(&mut msg, ""); }
+            Err(e) => { st.connected = false; say(&mut msg, &e); }
+        }
+    }
+    if let Some(r) = st.checking_saved.as_ref().and_then(Task::take) {
+        st.checking_saved = None;
+        match r {
+            Ok(Some(_)) => { st.connected = true; say(&mut msg, ""); }
+            Ok(None) => { st.connected = false; say(&mut msg, ""); }
+            Err(e) => { st.connected = false; say(&mut msg, &e); }
+        }
     }
 }
 
-fn relay_show(mut st: ResMut<RelaySt>, mut started: Local<bool>, mut status: Query<&mut Rich, (With<RelayStatus>, Without<RelayMsg>)>,
-    mut forget: Query<&mut Node, (With<RelayForget>, Without<RelaySetup>)>, mut setup: Query<&mut Node, (With<RelaySetup>, Without<RelayForget>)>,
-    mut steps: Query<(&RelayStep, &mut Node), (Without<RelaySetup>, Without<RelayForget>)>,
-    mut nav: Query<(&StepNav, &mut Node), (Without<RelayStep>, Without<RelaySetup>, Without<RelayForget>)>, mut count: Query<&mut Text, With<StepCount>>) {
-    if !*started { *started = true; st.saved = turn::saved().is_some(); }
-    if !st.is_changed() { return; }
-    let s = if st.saved { "Relay <b>on</b>: friends can join you from any network." } else { "Relay <b>off</b>" };
+fn helper_show(st: Res<HelperSt>, mut started: Local<bool>, mut status: Query<&mut Rich, (With<HelperStatus>, Without<HelperMsg>)>,
+    mut forget: Query<&mut Node, (With<HelperForget>, Without<HelperSetup>)>, mut setup: Query<&mut Node, (With<HelperSetup>, Without<HelperForget>)>) {
+    let first = !*started;
+    if first { *started = true; }
+    if !first && !st.is_changed() { return; }
+    let checking = st.checking_link.is_some() || st.checking_saved.is_some();
+    let s = if st.connected {
+        "Host Helper <b>on</b>: friends can join you from any network."
+    } else if checking {
+        "Checking Host Helper..."
+    } else {
+        "Host Helper <b>off</b>"
+    };
     if let Ok(mut r) = status.single_mut() { r.set_if_neq(Rich(s.into())); }
     let d = |on: bool| if on { Display::Flex } else { Display::None };
-    if let Ok(mut n) = forget.single_mut() { n.display = d(st.saved); }
-    if let Ok(mut n) = setup.single_mut() { n.display = d(!st.saved); }
-    for (s, mut n) in &mut steps { n.display = d(s.0 == st.step); }
-    // Back from step 2 on; Skip (for someone who already did a step) until the last
-    for (b, mut n) in &mut nav { n.display = d(if b.0 == RELAY_BACK { st.step > 0 } else { st.step + 1 < STEPS.len() && STEPS[st.step].2 != RELAY_NEXT }); }
-    if let Ok(mut t) = count.single_mut() { t.0 = format!("STEP {} OF {}", st.step + 1, STEPS.len()); }
+    if let Ok(mut n) = forget.single_mut() { n.display = d(st.connected); }
+    if let Ok(mut n) = setup.single_mut() { n.display = d(!st.connected); }
 }
 
 /// each binding button shows its key, or "press a key..." while it waits

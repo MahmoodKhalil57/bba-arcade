@@ -1,31 +1,34 @@
 // co-op: two browsers, one hosts a room and one joins it. Checks the handshake, names, that both see the same
 // world, guest movement and grabs going through the host, coins / dam / raids / travel staying in sync, and leaving.
-// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787] [--net=lan|nat|strict] [--turn=<id>:<token>]
+// node tests/coop.mjs [--gl] [--dist=dir] [--signal=http://127.0.0.1:8787] [--net=lan|nat|strict] [--helper[=live]]
 // The handshake goes over the public MQTT relay unless --signal points at a signal worker
 // (`npm run dev` in packages/signal-worker serves one on 127.0.0.1:8787).
 // --net plays the two browsers as if they were on different networks, all on this machine:
 //   lan    (default) same network: peers may use each other's local addresses
 //   nat    different home networks: local addresses are dropped, only the public (STUN) ones are tried
-//          (this machine's router has to loop them back, which most do)
-//   strict no direct path at all: the guest is on a phone network, the host may only use its own relay
-// --turn gives the host a relay key from your own Cloudflare account (Settings > Online) before it hosts: with it,
-// nat and strict connect; without it they can't on this machine.
+//   strict no direct path at all: WebRTC is blocked from connecting directly
+// --helper launches the local `bba-host` Host Helper (--helper=live opens a real trycloudflare.com Quick Tunnel)
+// and gives it to the host only; the guest still joins purely by 5-letter room code with zero config.
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { serve, launch, drive, checks, gameUrl, log, W, opt } from './lib.mjs';
-const NET = opt('net', 'lan'), TURN = opt('turn', '');
+import { serve, launch, drive, checks, gameUrl, log, W, opt, startHelper } from './lib.mjs';
+const NET = opt('net', 'lan');
+const HELPER = process.argv.includes('--helper') ? 'local' : opt('helper', '');
 if (!['lan', 'nat', 'strict'].includes(NET)) { console.error(`--net=${NET}: one of lan, nat, strict`); process.exit(2); }
+if (!['', 'local', 'live'].includes(HELPER)) { console.error(`--helper=${HELPER}: one of local, live`); process.exit(2); }
 const out = path.join(path.dirname(fileURLToPath(import.meta.url)), 'out', 'coop'); fs.mkdirSync(out, { recursive: true });
 const srv = await serve();
+const helper = HELPER ? await startHelper({ live: HELPER === 'live' }) : null;
+if (helper) log('   helper', helper.url);
 // both pages stay active side by side, and WebRTC may use local addresses
 const browser = await launch(['--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-features=WebRtcHideLocalIpsWithMdns']);
 const chk = checks(), ok = chk.ok;
-async function mk(tag, net) {
+async function mk(tag, net, pageUrl) {
   const page = await (await browser.newContext({ viewport: { width: 960, height: 540 } })).newPage();
   const d = drive(page, out, `[${tag}] `);
   await page.addInitScript(simulateNetwork, net);
-  await page.goto(gameUrl(srv.base), { waitUntil: 'commit' });
+  await page.goto(pageUrl, { waitUntil: 'commit' });
   /** wait until a UI text matches */
   const uiHas = async (re, ms = 3000) => { const t0 = Date.now(); for (;;) { const t = (await d.ui()).texts.find(x => re.test(x)); if (t) return t; if (Date.now() - t0 > ms) return ''; await W(250); } };
   return { ...d, uiHas, net: () => d.get('netstate'), st3: () => d.get('state3') };
@@ -63,23 +66,20 @@ async function done() {
   log(errs.length ? errs.slice(0, 20).join('\n') : 'no page errors');
   ok(errs.length === 0, 'no errors');
   log(chk.fails ? `${chk.fails} FAILED` : 'ALL PASS');
+  if (helper) helper.stop();
   await browser.close(); srv.close(); process.exit(chk.fails ? 1 : 0);
 }
-const A = await mk('host', [NET, true]), B = await mk('guest', [NET, false]);
+const hostPageUrl = helper ? helper.link(gameUrl(srv.base)) : gameUrl(srv.base);
+const A = await mk('host', [NET, true], hostPageUrl), B = await mk('guest', [NET, false], gameUrl(srv.base));
 for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest', B]])) {
   ok(await X.until(() => window.BBATEST && BBATEST.EV.ready, 120000), `${n}: wasm loaded, co-op buttons ready`);
   await X.until(() => BBATEST.H && BBATEST.H.locName, 90000);
 }
-// ---------------- 1. host opens a room (with their relay, if given)
-if (TURN) {
-  await A.cmd('press', 'pm_online'); await A.W(300); await A.cmd('paste', TURN.replace(':', '\n'));
-  ok(await A.until(() => { BBATEST.cmd('ui'); return (BBATEST.EV.ui?.texts || []).some(t => /^Relay on/.test(t)); }, 15000), 'host: Cloudflare accepts the relay key',
-    (await A.ui()).texts.find(t => /codes|Cloudflare|Checking/.test(t)) || '');
-  await A.cmd('press', 'pm_back');
-}
+// ---------------- 1. host opens a room (with Host Helper, if started)
 await A.cmd('type', 'name Hosty'); await A.cmd('press', 'host');
 const roomT = await A.uiHas(/^room [A-Z0-9]{5}/, 10000);
 ok(!!roomT, 'host: a room code shows in the HUD', roomT);
+if (helper) ok(!!(await A.uiHas(/^Host Helper on/, 4000)), 'host: hosting via Host Helper');
 const code = (roomT.match(/^room ([A-Z0-9]{5})/) || [])[1] || ''; log('   room', code);
 await A.cmd('lock', '1');
 // a wrong code is caught before connecting
@@ -89,7 +89,7 @@ ok(!!(await B.uiHas(/nobody is hosting/, 6000)), 'guest: wrong code says nobody 
 const tJ = Date.now();
 await B.cmd('type', 'code ' + code.toLowerCase()); await B.cmd('press', 'join');
 const joined = await B.until(() => { BBATEST.cmd('netstate'); return BBATEST.EV.netstate && BBATEST.EV.netstate.welcomed; }, 30000);
-ok(joined, `guest: WebRTC connected (--net=${NET}) and the host welcomed us`, `${((Date.now() - tJ) / 1000).toFixed(1)}s`);
+ok(joined, `guest: connected (--net=${NET}${HELPER ? ', --helper=' + HELPER : ''}) and the host welcomed us`, `${((Date.now() - tJ) / 1000).toFixed(1)}s`);
 if (!joined) { for (const [n, X] of /** @type {[string, typeof A][]} */ ([['host', A], ['guest', B]])) log(`   ${n} ICE:`, JSON.stringify(await X.ev(() => /** @type {any} */ (window).BBANET))); log(B.logs.slice(-20).join('\n')); log(A.logs.slice(-20).join('\n')); await done(); }
 await B.cmd('lock', '1');
 await W(3000);

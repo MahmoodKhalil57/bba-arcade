@@ -18,7 +18,7 @@ matchbox_socket.workspace = true
 wasm-bindgen-futures.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["Response", "Request", "RequestInit", "Headers", "WebSocket", "MessageEvent", "BinaryType"] }
+web-sys = { workspace = true, features = ["Response", "WebSocket", "MessageEvent", "BinaryType"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }
 
 [lints]

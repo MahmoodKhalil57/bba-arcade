@@ -48,14 +48,26 @@ fn rand_hex(n: usize) -> String { (0..n).map(|_| char::from_digit((js_sys::Math:
 fn new_id() -> String { format!("{}-{}-4{}-8{}-{}", rand_hex(8), rand_hex(4), rand_hex(3), rand_hex(3), rand_hex(12)) }
 fn peer_id(s: &str) -> Option<PeerId> { serde_json::from_value(Value::String(s.into())).ok() }
 
-/// the room's topic prefix: same page + same code = same room
+/// the room's topic prefix: same host + same game + same code = same room
+/// (uses `window.BBA_GAME` from host.html so `/dam/` and `/bba-arcade/games/dam/` share rooms)
 fn room_topic(code: &str) -> String {
-    let loc = web_sys::window().map(|w| w.location());
+    let w = web_sys::window();
+    let loc = w.as_ref().map(|w| w.location());
     let host = loc.as_ref().and_then(|l| l.host().ok()).unwrap_or_default();
-    let path = loc.as_ref().and_then(|l| l.pathname().ok()).unwrap_or_default();
-    let path = path.trim_end_matches("index.html").trim_end_matches('/');
+    let game = w.as_ref()
+        .and_then(|w| js_sys::Reflect::get(w, &"BBA_GAME".into()).ok())
+        .and_then(|v| v.as_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| {
+            loc.as_ref()
+                .and_then(|l| l.pathname().ok())
+                .unwrap_or_default()
+                .trim_end_matches("index.html")
+                .trim_end_matches('/')
+                .to_string()
+        });
     let mut h: u64 = 0xcbf2_9ce4_8422_2325; // FNV-1a
-    for b in format!("{host}{path}:{}", code.to_uppercase()).bytes() { h ^= b as u64; h = h.wrapping_mul(0x0100_0000_01b3); }
+    for b in format!("{host}/{game}:{}", code.to_uppercase()).bytes() { h ^= b as u64; h = h.wrapping_mul(0x0100_0000_01b3); }
     format!("bba-arcade/1/{h:016x}")
 }
 
@@ -286,7 +298,10 @@ fn send_raw(sh: &Rc<RefCell<Shared>>, room: &str, me: &str, to: Option<&str>, t:
 }
 
 // rooms::host / rooms::join connect first (to report errors in the menu); the signaller then takes that connection
-thread_local! { static READY: RefCell<Option<(String, bool, Hub)>> = const { RefCell::new(None) }; }
+thread_local! {
+    static READY: RefCell<Option<(String, bool, Hub)>> = const { RefCell::new(None) };
+    static BEACON: RefCell<Option<futures::channel::oneshot::Sender<()>>> = const { RefCell::new(None) };
+}
 fn stash(code: &str, hub: Hub) { READY.with(|r| *r.borrow_mut() = Some((code.to_uppercase(), hub.host, hub))); }
 fn take(code: &str, host: bool) -> Option<Hub> {
     READY.with(|r| {
@@ -295,36 +310,87 @@ fn take(code: &str, host: bool) -> Option<Hub> {
     })
 }
 
+/// Stop answering room-code pings for any previous Host Helper room.
+pub fn stop_beacon() {
+    BEACON.with(|b| { if let Some(tx) = b.borrow_mut().take() { let _ = tx.send(()); } });
+}
+
+/// What a room-code lookup found on the public MQTT brokers.
+pub enum JoinFound { None, WebRtc, Tunnel(String) }
+
 /// is someone hosting this room? asks `tries` times, 800 ms apart
-async fn find_host(hub: &mut Hub, tries: u32) -> bool {
+async fn find_host(hub: &mut Hub, tries: u32) -> JoinFound {
     for _ in 0..tries {
         hub.send(None, "ping", Value::Null);
         let mut left = 800;
         while left > 0 {
             let t0 = js_sys::Date::now();
-            match hub.next_for(left).await { Some(m) if m.t == "here" => return true, Some(_) => {}, None => break }
+            match hub.next_for(left).await {
+                Some(m) if m.t == "here" => {
+                    if let Some(raw) = m.d.get("tunnel").and_then(Value::as_str)
+                        && let Some(url) = crate::helper::normalize_url(raw)
+                    {
+                        return JoinFound::Tunnel(url);
+                    }
+                    return JoinFound::WebRtc;
+                }
+                Some(_) => {}
+                None => break,
+            }
             left -= (js_sys::Date::now() - t0) as i32;
         }
     }
-    false
+    JoinFound::None
 }
 
 /// open `code` as its host; errors if no broker is reachable or someone already hosts it
 pub async fn host(code: &str) -> Result<(), String> {
+    stop_beacon();
     let mut hub = Hub::open(code, false).await?;
     // codes are random, so a clash is rare: a short check is enough
-    if find_host(&mut hub, 2).await { return Err("taken".into()); }
+    if !matches!(find_host(&mut hub, 2).await, JoinFound::None) { return Err("taken".into()); }
     hub.relay.subscribe(&format!("{}/h", hub.room));
     hub.host = true;
     stash(code, hub);
     Ok(())
 }
-/// connect as a guest of `code`; Ok(false) when nobody answers
-pub async fn join(code: &str) -> Result<bool, String> {
+
+/// Announce a Host Helper room code on MQTT so guests typing the 5-letter code automatically discover `tunnel_url`.
+pub async fn host_tunnel(code: &str, tunnel_url: &str) -> Result<(), String> {
+    stop_beacon();
     let mut hub = Hub::open(code, false).await?;
-    if !find_host(&mut hub, 4).await { return Ok(false); }
-    stash(code, hub);
-    Ok(true)
+    if !matches!(find_host(&mut hub, 2).await, JoinFound::None) { return Err("taken".into()); }
+    hub.relay.subscribe(&format!("{}/h", hub.room));
+    hub.host = true;
+    let (tx, rx) = futures::channel::oneshot::channel::<()>();
+    BEACON.with(|b| *b.borrow_mut() = Some(tx));
+    let url = tunnel_url.to_string();
+    wasm_bindgen_futures::spawn_local(async move {
+        let mut stop = rx.fuse();
+        loop {
+            let msg = {
+                let mut nx = Box::pin(hub.next().fuse());
+                futures::select! {
+                    _ = stop => break,
+                    m = nx => m,
+                }
+            };
+            let Some(m) = msg else { break; };
+            if m.t == "ping" {
+                hub.send(Some(&m.f), "here", json!({ "tunnel": url }));
+            }
+        }
+    });
+    Ok(())
+}
+
+/// connect as a guest of `code`; returns whether the host is using WebRTC, a Host Helper tunnel, or isn't there
+pub async fn join(code: &str) -> Result<JoinFound, String> {
+    let mut hub = Hub::open(code, false).await?;
+    match find_host(&mut hub, 4).await {
+        JoinFound::WebRtc => { stash(code, hub); Ok(JoinFound::WebRtc) }
+        other => Ok(other),
+    }
 }
 
 /// the room URL for [`Builder`]: `relay:CODE?role=host|guest`
